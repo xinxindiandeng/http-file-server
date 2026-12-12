@@ -14,6 +14,11 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          # 这个仓库是 SHA-256 对象格式，"只取一个提交"（fetch-depth: 1）会让
+          # checkout 去按裸 SHA 取 ref，服务端不认，直接 fatal: couldn't find remote ref。
+          # 全量拉取走的是 refspec，问题消失；仓库只有几 MB，不值得为这点体积较劲。
+          fetch-depth: 0
 
       - uses: actions/setup-dotnet@v4
         with:
