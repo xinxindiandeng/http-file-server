@@ -47,7 +47,12 @@ internal sealed class PlatformFacts
         ["运行时"] = ".NET " + RuntimeVersion,
         ["路径分隔符"] = Separator == "\\" ? "\\ (Windows)" : "/ (POSIX)",
         ["大小写"] = CaseInsensitive ? "不敏感（Case.txt 与 case.txt 同一文件）" : "敏感（两个不同文件）",
-        ["CON/NUL 设备名"] = ReservedNameCreatable ? "可直接创建" : "被系统占用，不能创建",
+        // 这条必须写清楚"能建"是在哪种视角下成立的：.NET Core 3.0 起会给路径加 \\?\ 前缀，
+        // 于是 CON.txt 在 Windows 上真的落成普通文件；但资源管理器、cmd、.NET Framework
+        // 仍按设备名解析。只说"可直接创建"，读者会以为共享目录里的 CON.txt 谁都打得开。
+        ["CON/NUL 设备名"] = !ReservedNameCreatable ? "被系统占用，不能创建"
+            : ShortName == "windows" ? @"可当普通文件写（\\?\ 绕过设备解析；Win32 老工具仍视作设备）"
+            : "无此概念，就是普通文件名",
         ["文件名含冒号"] = ColonAllowed ? "允许" : "不允许",
         ["超长路径 (>260)"] = LongPathAllowed ? "允许" : "不允许",
         ["符号链接"] = SymlinkAllowed ? "允许" : "不允许（权限不足）",
@@ -65,8 +70,8 @@ internal sealed class PlatformFacts
             Architecture = RuntimeInformation.OSArchitecture.ToString(),
             Separator = Path.DirectorySeparatorChar.ToString(),
             CaseInsensitive = MeasureCaseInsensitive(Path.Combine(probeDirectory, "case")),
-            ReservedNameCreatable = CanCreateFile(Path.Combine(probeDirectory, "device"), "CON.txt"),
-            ColonAllowed = CanCreateFile(Path.Combine(probeDirectory, "colon"), "a:b.txt"),
+            ReservedNameCreatable = CanCreateRegularFile(Path.Combine(probeDirectory, "device"), "CON.txt"),
+            ColonAllowed = CanCreateRegularFile(Path.Combine(probeDirectory, "colon"), "a:b.txt"),
             LongPathAllowed = CanCreateLongPath(Path.Combine(probeDirectory, "long")),
             SymlinkAllowed = CanCreateSymlink(Path.Combine(probeDirectory, "link")),
         };
@@ -88,13 +93,32 @@ internal sealed class PlatformFacts
         }
     }
 
-    private static bool CanCreateFile(string directory, string name)
+    /// <summary>
+    /// 这个文件名能不能落成一个**普通文件**。
+    /// <para>
+    /// 关键点：写成功不等于落了盘。Windows 上把内容写进 <c>CON.txt</c> 会被重定向到
+    /// 控制台设备——<see cref="File.WriteAllText(string,string)"/> 正常返回、不抛任何异常，
+    /// 但目录里根本没有这个文件。只看"没抛异常"就会把保留设备名判成"可创建"，
+    /// 平台事实说错事小，依赖它的断言会变成自证。
+    /// </para>
+    /// <para>
+    /// 所以要求三件事同时成立：文件真的存在、回读内容一致、删掉后真的消失。
+    /// </para>
+    /// </summary>
+    private static bool CanCreateRegularFile(string directory, string name)
     {
+        var path = Path.Combine(directory, name);
         try
         {
             Directory.CreateDirectory(directory);
-            File.WriteAllText(Path.Combine(directory, name), "x");
-            return true;
+            File.WriteAllText(path, "x");
+
+            // 顺序不能反：设备名在这里就会被拦住。真去 ReadAllText 读 CON 会挂在标准输入上
+            if (!File.Exists(path)) return false;
+            if (File.ReadAllText(path) != "x") return false;
+
+            File.Delete(path);
+            return !File.Exists(path);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or NotSupportedException)
         {

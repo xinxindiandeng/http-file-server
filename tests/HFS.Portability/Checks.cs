@@ -62,14 +62,15 @@ internal static class Checks
         var folder = await SendAsync(client, Req(HttpMethod.Get, "/api/filesystem/folder?path=%2F"));
         var folderNames = Names(folder.Text);
         report.Check(GRead, "根目录清单 200", folder.Status == HttpStatusCode.OK, "200", ((int)folder.Status).ToString());
-        report.Check(GRead, "清单含 ASCII 文件", folderNames.Contains("readme.txt"), "readme.txt", Join(folderNames));
-        report.Check(GRead, "清单含中文文件名（UTF-8）", folderNames.Contains("中文 文件.txt"), "中文 文件.txt", Join(folderNames));
-        report.Check(GRead, "清单含 emoji 文件名", folderNames.Contains("😀 emoji.txt"), "😀 emoji.txt", Join(folderNames));
-        report.Check(GRead, "清单区分目录与文件", folderNames.Contains("sub"), "sub", Join(folderNames));
+        report.Check(GRead, "清单含 ASCII 文件", folderNames.Contains("readme.txt"), "清单中有 readme.txt", Join(folderNames));
+        report.Check(GRead, "清单含中文文件名（UTF-8）", folderNames.Contains("中文 文件.txt"), "清单中有 中文 文件.txt", Join(folderNames));
+        report.Check(GRead, "清单含 emoji 文件名", folderNames.Contains("😀 emoji.txt"), "清单中有 😀 emoji.txt", Join(folderNames));
+        report.Check(GRead, "清单区分目录与文件", folderNames.Contains("sub"), "清单中有 sub", Join(folderNames));
 
         var subFolder = await SendAsync(client, Req(HttpMethod.Get, "/api/filesystem/folder?path=%2Fsub"));
-        report.Check(GRead, "子目录清单 200", subFolder.Status == HttpStatusCode.OK
-            && Names(subFolder.Text).Contains("inner.txt"), "200 + inner.txt", ((int)subFolder.Status).ToString());
+        var subHasInner = Names(subFolder.Text).Contains("inner.txt");
+        report.Check(GRead, "子目录清单 200", subFolder.Status == HttpStatusCode.OK && subHasInner,
+            "200 且清单中有 inner.txt", $"{(int)subFolder.Status}；inner.txt={(subHasInner ? "是" : "否")}");
 
         var noFolder = await SendAsync(client, Req(HttpMethod.Get, "/api/filesystem/folder?path=%2Fnope"));
         report.Check(GRead, "不存在的目录 404", noFolder.Status == HttpStatusCode.NotFound, "404", ((int)noFolder.Status).ToString());
@@ -81,8 +82,10 @@ internal static class Checks
         report.Check(GRead, "HEAD 不带响应体", head.Body.Length == 0, "0 字节", head.Body.Length + " 字节");
 
         var download = await SendAsync(client, Req(HttpMethod.Get, "/api/filesystem/download?path=%2Freadme.txt"));
+        // 期望列要和真正参与比较的值一致：以前这里写死 "hello-hfs"，而判的是带换行的
+        // ReadmeText，报告上看着"期望 hello-hfs / 实际 hello-hfs\n"却标通过，白白让人怀疑断言
         report.Check(GRead, "下载内容一致", download.Status == HttpStatusCode.OK && download.Text == ReadmeText,
-            "hello-hfs", download.Text.Replace("\n", "\\n"));
+            ReadmeText.Replace("\n", "\\n"), download.Text.Replace("\n", "\\n"));
         report.Check(GRead, "下载带 ETag", !string.IsNullOrEmpty(download.ETag), "有 ETag", download.ETag ?? "(null)");
         report.Check(GRead, "下载带 Content-Disposition", download.Disposition?.Contains("readme.txt", StringComparison.Ordinal) == true,
             "含 readme.txt", download.Disposition ?? "(null)");
@@ -197,17 +200,28 @@ internal static class Checks
             Field(uploadTraversal.Text, "name") == "evil.txt" && File.Exists(Path.Combine(share, "evil.txt")),
             "evil.txt", Field(uploadTraversal.Text, "name") ?? "(null)");
 
+        // 断言名里的"三平台一致"才是重点：.NET 自己能把 CON.txt 落成普通文件（\\?\ 前缀），
+        // 所以这不是"某个平台建不出来才改名"，而是**规则不依赖 OS**——不管跑在哪，
+        // 进来的 CON.txt 都变成 _CON.txt，共享目录里不会出现只有 .NET 打得开的文件名。
         var uploadDevice = await UploadAsync(client, token, "/", "CON.txt", Encoding.UTF8.GetBytes("x"));
+        // 只看响应里的 name 不够：服务端若真把内容写给了 CON 设备，HTTP 一样是 200。
+        // 必须确认磁盘上多出来的就是 _CON.txt —— 名字被改掉，而不是"写成功"。
+        var deviceLanded = File.Exists(Path.Combine(share, "_CON.txt"));
         report.Check(GWrite, "保留设备名统一加前缀（三平台一致）",
-            Field(uploadDevice.Text, "name") == "_CON.txt", "_CON.txt", Field(uploadDevice.Text, "name") ?? "(null)");
+            Field(uploadDevice.Text, "name") == "_CON.txt" && deviceLanded,
+            "_CON.txt 且磁盘上真的存在",
+            $"{Field(uploadDevice.Text, "name") ?? "(null)"} / 落盘={(deviceLanded ? "是" : "否")}");
 
         // 冒号：Windows 的文件名非法字符集里有 ':'，POSIX 没有 → 清洗结果必然不同。
         // 期望值按本平台实测能力算，差异显式记录，不让它变成一条"看心情"的失败。
         var colonExpected = facts.ColonAllowed ? "a:b.txt" : "ab.txt";
         var uploadColon = await UploadAsync(client, token, "/", "a:b.txt", Encoding.UTF8.GetBytes("x"));
+        var colonLanded = File.Exists(Path.Combine(share, colonExpected));
         report.Check(GWrite, "冒号文件名按本平台规则清洗",
-            Field(uploadColon.Text, "name") == colonExpected,
-            colonExpected, Field(uploadColon.Text, "name") ?? "(null)", platformDifference: true);
+            Field(uploadColon.Text, "name") == colonExpected && colonLanded,
+            colonExpected + " 且磁盘上真的存在",
+            $"{Field(uploadColon.Text, "name") ?? "(null)"} / 落盘={(colonLanded ? "是" : "否")}",
+            platformDifference: true);
 
         var rename = await SendAsync(client, Req(HttpMethod.Post,
             "/api/filesystem/rename?path=%2Fplain.txt&newName=renamed.txt", token));

@@ -173,6 +173,22 @@ pwsh -File tools/check-conditional-get.ps1
 每个平台的探针报告（markdown 进 job summary，json 作 artifact）都会列出该平台
 实测的文件系统能力与逐条断言结果，所以"是否一致"是可以逐条对照的，而不是一句"应该没问题"。
 
+### 查看最新的三平台报告（无需登录）
+
+Actions 的 job 日志与 artifact 下载都要求认证，公开仓库也一样——结果是"CI 绿了"看得到、
+"每条断言的具体数值"却取不回。所以汇总 job 会把合并报告强制推送到 `ci-reports` 分支，
+它是一份普通文件，用 contents 接口就能匿名读：
+
+```bash
+curl -s https://api.github.com/repos/xinxindiandeng/http-file-server/contents/summary.md?ref=ci-reports \
+  -H 'Accept: application/vnd.github+json' | python -c "import sys,json,base64;print(base64.b64decode(json.load(sys.stdin)['content']).decode())"
+```
+
+报告里每个平台一张「平台事实」表 + 一张逐条断言表，三节对照即可判断差异是平台能力还是实现缺陷。
+注意「平台事实」是用 .NET 的文件 API 实测的（即服务端视角）：例如 Windows 上 `CON.txt`
+在 .NET 里能落成普通文件（`\\?\` 前缀绕过设备解析），但资源管理器仍视作设备名——
+这也是保留设备名统一加 `_` 前缀的原因：规则与平台无关，共享目录里不会出现只有 .NET 打得开的文件名。
+
 桌面客户端（Avalonia）在三平台都能编译，但托盘、最小化到后台、窗口尺寸这些
 只在 Windows 上做过人工验收；其余平台目前只保证服务端与浏览器界面一致。
 

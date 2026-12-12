@@ -98,6 +98,10 @@ internal sealed class ProbeReport
         {
             foreach (var (key, value) in facts.Describe())
                 builder.AppendLine($"| {Escape(key)} | {Escape(value)} |");
+            builder.AppendLine();
+            builder.AppendLine(
+                "> 上述事实是用 .NET 的文件 API 实测出来的，也就是**服务端实际会遇到的视角**。" +
+                "个别项与系统自带的图形/命令行工具不一致（例如 Windows 上的 `CON`），已在对应行注明。");
         }
 
         builder.AppendLine();
