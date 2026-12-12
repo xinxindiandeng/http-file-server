@@ -8,9 +8,22 @@ on:
 
 jobs:
   build:
-    # 主开发与验收环境是 Windows：桌面端的托盘、路径规则都按它验证过。
-    # 服务端本身跨平台，但 CI 只保证"我实际跑过的那套"。
-    runs-on: windows-latest
+    # 三平台矩阵：同一份代码、同一份断言，分别在 Windows / Linux / macOS 上跑。
+    # 目的不是"能在别的系统上编译"，而是**功能一致**——所以除了编译，还要跑
+    # tests/HFS.Checks（纯逻辑）和 tests/HFS.Portability（真起 Kestrel 走 HTTP）。
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+
+    strategy:
+      # 不要 fail-fast：一个平台红了，另外两个的结果仍然是判断"是平台差异还是普遍缺陷"的关键信息
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-latest]
+
+    env:
+      # 探针把 markdown/json 报告写到这里，最后作为 artifact 上传
+      HFS_REPORT_DIR: ${{ runner.temp }}/hfs-report
 
     steps:
       - uses: actions/checkout@v4
@@ -36,3 +49,21 @@ jobs:
       - name: 零依赖自检
         # tests/HFS.Checks 是控制台断言程序：断言失败即退出码 1，不需要测试框架
         run: dotnet run --project tests/HFS.Checks -c Release --no-build
+
+      - name: 功能一致性探针（HTTP）
+        # 进程内起真实 Kestrel：静态页、目录清单、下载/Range/304、打包、搜索、鉴权、
+        # 上传（multipart + 分片续传）、重命名/移动/删除、8MB 哈希、并发与平台差异项
+        run: dotnet run --project tests/HFS.Portability -c Release --no-build -- http
+
+      - name: 功能一致性探针（HTTPS）
+        # 证书自动生成 + TLS 监听是平台差异最容易出事的一段（Windows 与 Linux/macOS
+        # 的证书装配路径不同），单独起一个进程跑，避免装配期静态状态互相污染
+        run: dotnet run --project tests/HFS.Portability -c Release --no-build -- https
+
+      - name: 上传探针报告
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: portability-${{ matrix.os }}
+          path: ${{ env.HFS_REPORT_DIR }}
+          if-no-files-found: warn

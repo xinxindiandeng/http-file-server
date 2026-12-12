@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- 跨平台一致性探针。
+       与 HFS.Checks 的分工：那边是"纯逻辑、不碰网络"的单元断言，这边是
+       "真的起一个 Kestrel、真的走 HTTP"的功能面断言，专门拿来在
+       windows / linux / macos 上跑同一份用例，看行为是否一致。 -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <!-- 报告里有中文，控制台默认编码在某些跑手上是 ASCII，统一按 UTF-8 输出 -->
+    <InvariantGlobalization>false</InvariantGlobalization>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\HFS.Core\HFS.Core.csproj" />
+    <ProjectReference Include="..\..\src\HFS.Bootstrapper\HFS.Bootstrapper.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- 宿主把 ContentRoot 定在程序目录，静态页从 ContentRoot/wwwroot 找。
+         探针自己不带一份的话，"首页能打开"这条断言在任何平台都会 404——
+         看起来像平台差异，其实是打包漏了静态资源。 -->
+    <Content Include="..\..\src\HFS.Bootstrapper\wwwroot\**\*"
+             LinkBase="wwwroot"
+             CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+</Project>

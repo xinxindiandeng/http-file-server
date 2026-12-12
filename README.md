@@ -8,7 +8,7 @@
 [![build](https://github.com/xinxindiandeng/http-file-server/actions/workflows/build.yml/badge.svg)](https://github.com/xinxindiandeng/http-file-server/actions/workflows/build.yml)
 ![.NET](https://img.shields.io/badge/.NET-10.0-512BD4?logo=dotnet&logoColor=white)
 ![Avalonia](https://img.shields.io/badge/Avalonia-11.3-8B44AC)
-![Platform](https://img.shields.io/badge/platform-Windows-0078D6)
+![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-0078D6)
 ![License](https://img.shields.io/badge/license-MIT-green)
 
 ---
@@ -149,11 +149,32 @@ HFS_Hfs__MaxConcurrentDownloads=16
 ## 测试
 
 ```bash
-dotnet run --project tests/HFS.Checks      # 119 条断言，失败即退出码 1
-pwsh -File tools/check-conditional-get.ps1 # 条件请求与 Range 的端到端自检
+# 纯逻辑断言：文件名、权限、条件请求、上传会话恢复、秒传索引
+dotnet run --project tests/HFS.Checks            # 119 条断言，失败即退出码 1
+
+# 功能面断言：进程内起真实 Kestrel，真的走 HTTP
+dotnet run --project tests/HFS.Portability -- http
+dotnet run --project tests/HFS.Portability -- https
+
+# 条件请求与 Range 的端到端自检（PowerShell）
+pwsh -File tools/check-conditional-get.ps1
 ```
 
-`.github/workflows/build.yml` 在每次 push / PR 上编译并跑自检。
+`tests/HFS.Portability` 覆盖两个方向：
+
+- **平台无关**（三平台必须给出完全相同的状态码与字节）：静态页、目录清单、下载 /
+  Range / 304 / HEAD、目录打包、搜索、鉴权与设置快照、multipart 与分片续传上传、
+  重命名 / 移动 / 删除、8 MB 文件哈希、4 路并发下载。
+- **平台相关**（按文件系统实测能力断言，并在报告里标成 `diff`）：大小写敏感、
+  文件名非法字符集（`: ` 在 Windows 非法、POSIX 合法）、260 字符长路径上限。
+
+`.github/workflows/build.yml` 在 `windows-latest` / `ubuntu-latest` / `macos-latest`
+三平台上跑同一份矩阵：编译 → 纯逻辑自检 → HTTP 探针 → HTTPS 探针。
+每个平台的探针报告（markdown 进 job summary，json 作 artifact）都会列出该平台
+实测的文件系统能力与逐条断言结果，所以"是否一致"是可以逐条对照的，而不是一句"应该没问题"。
+
+桌面客户端（Avalonia）在三平台都能编译，但托盘、最小化到后台、窗口尺寸这些
+只在 Windows 上做过人工验收；其余平台目前只保证服务端与浏览器界面一致。
 
 开发期还维护了一套 Python 端到端探针（并发池、绑定矩阵、浏览器交互、大文件、多开压测），
 它们依赖固定端口与本机 Chrome，属于本地验收工具，未纳入本仓库；结论与命令记录在
