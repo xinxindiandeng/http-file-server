@@ -139,7 +139,7 @@ HFS_Hfs__MaxConcurrentDownloads=16
 | 文件 | `GET /api/filesystem/folder`、`GET /api/filesystem/download`、`GET /api/filesystem/search`、`GET /api/filesystem/zip` |
 | 写操作 | `POST /api/filesystem/mkdir`、`POST /api/filesystem/rename`、`POST /api/filesystem/move`、`POST /api/filesystem/upload`、`DELETE /api/filesystem` |
 | 分片上传 | `POST /api/upload/init`、`PUT /api/upload/{id}`、`POST /api/upload/{id}/complete`、`DELETE /api/upload/{id}`、`GET /api/upload/jobs` |
-| 设置 | `GET|PUT /api/settings`、`PUT /api/settings/users`、`POST /api/settings/password`、`POST /api/settings/certificate`、`GET /api/settings/audit` |
+| 设置 | `GET /api/settings`、`PUT /api/settings`、`PUT /api/settings/users`、`POST /api/settings/password`、`POST /api/settings/certificate`、`GET /api/settings/audit` |
 | 系统 | `GET /api/system/addresses`、`GET /api/system/plugins`、`GET /api/config` |
 | 传输 | `GET /api/transfers`、`GET /api/transfers/uploads`、`GET /api/transfers/stats`、`DELETE /api/transfers/{id}` |
 
