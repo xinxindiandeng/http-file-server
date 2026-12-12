@@ -19,6 +19,12 @@ jobs:
           # checkout 去按裸 SHA 取 ref，服务端不认，直接 fatal: couldn't find remote ref。
           # 全量拉取走的是 refspec，问题消失；仓库只有几 MB，不值得为这点体积较劲。
           fetch-depth: 0
+        env:
+          # checkout 内部是 `git init` 一个空仓库再拉取。跑手的 git 默认建 SHA-1 仓库，
+          # 去拉 SHA-256 仓库会直接 fatal: mismatched algorithms。用配置把默认格式掰过来。
+          GIT_CONFIG_COUNT: 1
+          GIT_CONFIG_KEY_0: init.defaultObjectFormat
+          GIT_CONFIG_VALUE_0: sha256
 
       - uses: actions/setup-dotnet@v4
         with:
