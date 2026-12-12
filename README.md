@@ -5,6 +5,7 @@
 > 独立实现。参考了 [rejetto/hfs](https://github.com/rejetto/hfs) 的功能面（26 项能力），但代码全部重写，
 > 不包含上游任何源码。与本项目的设计取舍、已知差距见 [docs/审计与改造报告.md](docs/审计与改造报告.md)。
 
+[![build](https://github.com/xinxindiandeng/http-file-server/actions/workflows/build.yml/badge.svg)](https://github.com/xinxindiandeng/http-file-server/actions/workflows/build.yml)
 ![.NET](https://img.shields.io/badge/.NET-10.0-512BD4?logo=dotnet&logoColor=white)
 ![Avalonia](https://img.shields.io/badge/Avalonia-11.3-8B44AC)
 ![Platform](https://img.shields.io/badge/platform-Windows-0078D6)
