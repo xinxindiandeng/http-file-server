@@ -1,0 +1,43 @@
+# ---------------------------------------------------------------- 构建产物
+# Directory.Build.props 已把所有项目的输出收拢到 src/artifacts
+**/bin/
+**/obj/
+**/.vs/
+**/TestResults/
+src/artifacts/
+*.user
+*.suo
+
+# ---------------------------------------------------------------- 运行期数据
+# 程序运行后会在数据目录（默认 <程序目录>/data）里生成配置、密钥、证书、日志与共享目录。
+# 这些是"这台机器上的状态"，不是源码，绝不能提交——尤其 hfs-jwt.key 与 *.pfx。
+data/
+root_share/
+logs/
+uploads-tmp/
+hfs-settings.json
+hfs-desktop.json
+hfs-jwt.key
+hfs-cert*.pfx
+hfs-cert-upload.pfx
+
+# ---------------------------------------------------------------- 本地验证产物
+# 开发期的探针脚本会把共享目录、服务端日志、Chrome profile 与截图写到这里
+out/
+.screenshots/
+.workbuddy/
+.trae-html-share-packages/
+
+# ---------------------------------------------------------------- 参考实现
+# demo/ 是上游 rejetto/hfs 的源码，只作对照阅读，不属于本项目的构建与发布范围。
+# 它有自己的版权与许可，分叉本项目时不需要（也不应该）把它带上。
+demo/
+
+# ---------------------------------------------------------------- 编辑器 / 系统
+.idea/
+.vscode/
+*.swp
+.DS_Store
+Thumbs.db
+desktop.ini
+*.log

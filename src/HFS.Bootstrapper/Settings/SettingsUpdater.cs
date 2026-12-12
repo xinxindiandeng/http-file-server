@@ -1,0 +1,439 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using HFS.Bootstrapper.Security;
+using HFS.Core;
+using HFS.Core.Transfers;
+
+namespace HFS.Bootstrapper.Settings
+{
+    /// <summary>
+    /// 设置写操作：校验通过后逐项落值 → 重建派生状态 → 记录待重启项 → 落盘 → 审计。
+    /// 固定顺序写在一处，避免“改了权限但鉴权还在用旧表”这类不一致。
+    /// </summary>
+    internal sealed class SettingsUpdater
+    {
+        private readonly HfsOptions _options;
+        private readonly AccountStore _accounts;
+        private readonly SettingsStore _store;
+        private readonly ServerRuntime _runtime;
+        private readonly AuditLog _audit;
+        private readonly DownloadScheduler? _downloads;
+        private readonly UploadScheduler? _uploads;
+        private readonly FileSystemService? _files;
+        private readonly SettingsValidator _validator;
+
+        public SettingsUpdater(
+            HfsOptions options, AccountStore accounts, SettingsStore store, ServerRuntime runtime,
+            AuditLog audit, SettingsValidator validator, DownloadScheduler? downloads,
+            UploadScheduler? uploads, FileSystemService? files)
+        {
+            _options = options;
+            _accounts = accounts;
+            _store = store;
+            _runtime = runtime;
+            _audit = audit;
+            _validator = validator;
+            _downloads = downloads;
+            _uploads = uploads;
+            _files = files;
+        }
+
+        public SettingsResult Update(UpdateSettingsRequest request, string actor, string? ip)
+        {
+            if (request == null) return SettingsResult.Fail("请求体为空");
+
+            var result = new SettingsResult();
+
+            var problems = _validator.Validate(request);
+            if (problems.Count > 0) return SettingsResult.Fail(string.Join("；", problems));
+
+            void Track(string key, Action apply)
+            {
+                apply();
+                result.Changed.Add(key);
+            }
+
+            if (request.RootPath is { } newRoot && !SettingsPaths.SamePath(newRoot, _options.RootPath))
+            {
+                // 与启动期保持同一规则：相对路径基于数据目录，而不是进程当前工作目录
+                var full = Path.GetFullPath(Path.IsPathRooted(newRoot)
+                    ? newRoot
+                    : HfsPaths.Get(newRoot));
+                if (File.Exists(full))
+                {
+                    // 目录被指向一个文件：服务会因为“根目录不是目录”在每个请求上失败
+                    return SettingsResult.Fail("共享目录指向了一个文件，请填写目录路径");
+                }
+
+                try
+                {
+                    Directory.CreateDirectory(full);
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException or NotSupportedException)
+                {
+                    return SettingsResult.Fail("无法创建共享目录：" + e.Message);
+                }
+
+                Track("rootPath", () => _options.RootPath = full);
+            }
+
+            if (request.VirtualFolders is { } newFolders)
+            {
+                var next = newFolders
+                    .Where(v => v != null)
+                    .Select(v => new VirtualFolderOptions { Name = v.Name.Trim(), Path = v.Path.Trim() })
+                    .ToList();
+
+                var current = _options.VirtualFolders ?? new List<VirtualFolderOptions>();
+                var unchanged = current.Count == next.Count
+                    && current.Zip(next).All(pair =>
+                        string.Equals(pair.First.Name, pair.Second.Name, StringComparison.OrdinalIgnoreCase)
+                        && string.Equals(Path.GetFullPath(pair.First.Path), Path.GetFullPath(pair.Second.Path), StringComparison.OrdinalIgnoreCase));
+
+                if (!unchanged)
+                {
+                    Track("virtualFolders", () =>
+                    {
+                        _options.VirtualFolders = next;
+
+                        // 挂载表是原子替换的，所以额外路径属于“保存即生效”，
+                        // 不必进重启清单——改个共享目录还要重启服务，体验上说不通
+                        var mountProblems = _files?.SetMounts(next.Select(v => new VirtualMount(v.Name, v.Path)))
+                                            ?? Array.Empty<string>();
+                        foreach (var problem in mountProblems) result.Warnings.Add(problem);
+                    });
+                }
+            }
+
+            if (request.Port is { } newPort && newPort != _options.Port)
+                Track("port", () => _options.Port = newPort);
+
+            if (request.BindAddress is { } newBind && !string.Equals(newBind.Trim(), _options.BindAddress, StringComparison.Ordinal))
+            {
+                // 与启动期共用同一套解析：能保存的值必须是能监听的写法。
+                // 分开判断的话，用户会遇到“页面提示保存成功 → 重启后启动失败”这种最难查的组合
+                if (!BindAddressParser.TryParse(newBind, out _, out var bindError))
+                    return SettingsResult.Fail(bindError!);
+
+                Track("bindAddress", () => _options.BindAddress = newBind.Trim());
+            }
+
+            if (request.PublicHost is { } newHost
+                && !string.Equals(newHost.Trim(), _options.PublicHost ?? string.Empty, StringComparison.OrdinalIgnoreCase))
+            {
+                var publicHostError = ApplyPublicHost(newHost, result);
+                if (publicHostError != null) return publicHostError;
+            }
+
+            if (request.HttpsMode is { } newMode)
+            {
+                var wasMode = SettingsSnapshotReader.HttpsModeOf(_options);
+                Track("httpsMode", () =>
+                {
+                    _options.HttpsEnabled = newMode is "both" or "https-only";
+                    _options.HttpsOnly = newMode == "https-only";
+                    if (newMode == "https-only") _options.UseHttpsRedirection = false;
+                });
+
+                // 模式没变就不算改动，避免“点保存就提示重启”
+                if (wasMode == newMode) result.Changed.Remove("httpsMode");
+            }
+
+            if (request.HttpsPort is { } newHttpsPort && newHttpsPort != _options.HttpsPort)
+                Track("httpsPort", () => _options.HttpsPort = newHttpsPort);
+
+            if (request.UseHttpsRedirection is { } redirect && redirect != _options.UseHttpsRedirection)
+                Track("useHttpsRedirection", () => _options.UseHttpsRedirection = redirect);
+
+            if (request.CertificatePath is { } certPath
+                && !string.Equals(certPath.Trim(), _options.CertificatePath ?? string.Empty, StringComparison.Ordinal))
+            {
+                Track("certificatePath", () => _options.CertificatePath = certPath.Trim());
+            }
+
+            if (!string.IsNullOrEmpty(request.CertificatePassword)
+                && !string.Equals(request.CertificatePassword, _options.CertificatePassword, StringComparison.Ordinal))
+            {
+                Track("certificatePassword", () => _options.CertificatePassword = request.CertificatePassword);
+            }
+
+            if (request.MaxUploadBytes is { } maxUpload && maxUpload != _options.MaxUploadBytes)
+                Track("maxUploadBytes", () => _options.MaxUploadBytes = maxUpload);
+
+            if (request.MaxDownloadSpeed is { } downloadSpeed && downloadSpeed != _options.MaxDownloadSpeed)
+                Track("maxDownloadSpeed", () => _options.MaxDownloadSpeed = downloadSpeed);
+
+            if (request.MaxUploadSpeed is { } uploadSpeed && uploadSpeed != _options.MaxUploadSpeed)
+                Track("maxUploadSpeed", () => _options.MaxUploadSpeed = uploadSpeed);
+
+            if (request.MaxConcurrentDownloads is { } concurrencyValue
+                && concurrencyValue != _options.MaxConcurrentDownloads)
+            {
+                Track("maxConcurrentDownloads", () => _options.MaxConcurrentDownloads = concurrencyValue);
+            }
+
+            if (request.MaxDownloadsPerUser is { } perUserValue
+                && perUserValue != _options.MaxDownloadsPerUser)
+            {
+                Track("maxDownloadsPerUser", () => _options.MaxDownloadsPerUser = perUserValue);
+            }
+
+            if (request.MaxQueuedDownloads is { } queuedValue
+                && queuedValue != _options.MaxQueuedDownloads)
+            {
+                Track("maxQueuedDownloads", () => _options.MaxQueuedDownloads = queuedValue);
+            }
+
+            if (request.DownloadQueueTimeoutSeconds is { } timeoutValue
+                && timeoutValue != _options.DownloadQueueTimeoutSeconds)
+            {
+                Track("downloadQueueTimeoutSeconds", () => _options.DownloadQueueTimeoutSeconds = timeoutValue);
+            }
+
+            if (request.MaxConcurrentUploads is { } uploadConcurrency
+                && uploadConcurrency != _options.MaxConcurrentUploads)
+            {
+                Track("maxConcurrentUploads", () => _options.MaxConcurrentUploads = uploadConcurrency);
+            }
+
+            if (request.MaxUploadsPerUser is { } uploadPerUser
+                && uploadPerUser != _options.MaxUploadsPerUser)
+            {
+                Track("maxUploadsPerUser", () => _options.MaxUploadsPerUser = uploadPerUser);
+            }
+
+            if (request.MaxQueuedUploads is { } uploadQueued
+                && uploadQueued != _options.MaxQueuedUploads)
+            {
+                Track("maxQueuedUploads", () => _options.MaxQueuedUploads = uploadQueued);
+            }
+
+            if (request.UploadQueueTimeoutSeconds is { } uploadTimeout
+                && uploadTimeout != _options.UploadQueueTimeoutSeconds)
+            {
+                Track("uploadQueueTimeoutSeconds", () => _options.UploadQueueTimeoutSeconds = uploadTimeout);
+            }
+
+            if (request.UploadChunkSize is { } chunkSize && chunkSize != _options.UploadChunkSize)
+                Track("uploadChunkSize", () => _options.UploadChunkSize = chunkSize);
+
+            if (request.ResumableThreshold is { } resumable && resumable != _options.ResumableThreshold)
+                Track("resumableThreshold", () => _options.ResumableThreshold = resumable);
+
+            if (request.SearchLimit is { } searchLimit && searchLimit != _options.SearchLimit)
+                Track("searchLimit", () => _options.SearchLimit = searchLimit);
+
+            if (request.AllowAnonymousRead is { } anonymousRead && anonymousRead != _options.AllowAnonymousRead)
+                Track("allowAnonymousRead", () => _options.AllowAnonymousRead = anonymousRead);
+
+            if (request.FollowSymlinks is { } symlinks && symlinks != _options.FollowSymlinks)
+                Track("followSymlinks", () => _options.FollowSymlinks = symlinks);
+
+            if (request.TrustedProxies is { } proxies)
+            {
+                var normalized = proxies
+                    .Select(item => (item ?? string.Empty).Trim())
+                    .Where(item => item.Length > 0)
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .ToList();
+                var current = _options.TrustedProxies ?? new List<string>();
+                if (!normalized.SequenceEqual(current, StringComparer.OrdinalIgnoreCase))
+                    Track("trustedProxies", () => _options.TrustedProxies = normalized);
+            }
+
+            if (request.VirtualHosts is { } virtualHosts)
+            {
+                var normalized = VirtualHostRule.Normalize(virtualHosts);
+                var current = _options.VirtualHosts ?? new List<string>();
+                if (!normalized.SequenceEqual(current, StringComparer.OrdinalIgnoreCase))
+                    Track("virtualHosts", () => _options.VirtualHosts = normalized);
+            }
+
+            if (request.DdnsEnabled is { } ddnsEnabled && ddnsEnabled != _options.DdnsEnabled)
+                Track("ddnsEnabled", () => _options.DdnsEnabled = ddnsEnabled);
+
+            if (request.DdnsUpdateUrl is { } ddnsUrl)
+            {
+                var trimmed = ddnsUrl.Trim();
+                if (!string.Equals(trimmed, _options.DdnsUpdateUrl ?? string.Empty, StringComparison.Ordinal))
+                    Track("ddnsUpdateUrl", () => _options.DdnsUpdateUrl = trimmed);
+            }
+
+            if (request.DdnsIntervalMinutes is { } ddnsInterval && ddnsInterval != _options.DdnsIntervalMinutes)
+                Track("ddnsIntervalMinutes", () => _options.DdnsIntervalMinutes = ddnsInterval);
+
+            if (request.ServeHtmlInline is { } html && html != _options.ServeHtmlInline)
+                Track("serveHtmlInline", () => _options.ServeHtmlInline = html);
+
+            if (request.TokenLifetimeDays is { } tokenDays && tokenDays != _options.TokenLifetimeDays)
+                Track("tokenLifetimeDays", () => _options.TokenLifetimeDays = tokenDays);
+
+            if (request.UploadSessionHours is { } sessionHours && sessionHours != _options.UploadSessionHours)
+                Track("uploadSessionHours", () => _options.UploadSessionHours = sessionHours);
+
+            if (request.AuditEnabled is { } audit && audit != _options.AuditEnabled)
+                Track("auditEnabled", () => _options.AuditEnabled = audit);
+
+            if (request.RateLimitPerMinute is { } rpmValue && rpmValue != _options.RateLimitPerMinute)
+                Track("rateLimitPerMinute", () => _options.RateLimitPerMinute = rpmValue);
+
+            if (request.LoginLockoutEnabled is { } lockEnabled && lockEnabled != _options.LoginLockoutEnabled)
+                Track("loginLockoutEnabled", () => _options.LoginLockoutEnabled = lockEnabled);
+
+            if (request.LoginLockoutThreshold is { } lockThresholdValue && lockThresholdValue != _options.LoginLockoutThreshold)
+                Track("loginLockoutThreshold", () => _options.LoginLockoutThreshold = lockThresholdValue);
+
+            if (request.LoginLockoutMinutes is { } lockMinutesValue && lockMinutesValue != _options.LoginLockoutMinutes)
+                Track("loginLockoutMinutes", () => _options.LoginLockoutMinutes = lockMinutesValue);
+
+            var saveDataFlagChanged = false;
+            if (request.SaveDataSettings is { } saveData && saveData != _options.SaveDataSettings)
+            {
+                _options.SaveDataSettings = saveData;
+                saveDataFlagChanged = true;
+                result.Changed.Add("saveDataSettings");
+            }
+
+            if (request.SaveUserSettings is { } saveUsers && saveUsers != _options.SaveUserSettings)
+            {
+                _options.SaveUserSettings = saveUsers;
+                result.Changed.Add("saveUserSettings");
+            }
+
+            // ---------------------------------------------------------- 派生状态
+
+            // 匿名权限表与 AllowAnonymousRead 绑在一起，改完必须重建
+            if (result.Changed.Contains("allowAnonymousRead")) _accounts.Reload();
+
+            // 并发限额是热生效的：改完立刻推给调度器，已经在传的不动，后续请求按新限额放行。
+            if (result.Changed.Exists(key => key is "maxConcurrentDownloads" or "maxDownloadsPerUser"
+                    or "maxQueuedDownloads" or "downloadQueueTimeoutSeconds"))
+            {
+                _downloads?.UpdateLimits(new TransferLimits
+                {
+                    MaxConcurrent = _options.MaxConcurrentDownloads,
+                    MaxPerUser = _options.MaxDownloadsPerUser,
+                    MaxQueued = _options.MaxQueuedDownloads,
+                    QueueTimeoutSeconds = _options.DownloadQueueTimeoutSeconds,
+                });
+            }
+
+            if (result.Changed.Exists(key => key is "maxConcurrentUploads" or "maxUploadsPerUser"
+                    or "maxQueuedUploads" or "uploadQueueTimeoutSeconds"))
+            {
+                _uploads?.UpdateLimits(new TransferLimits
+                {
+                    MaxConcurrent = _options.MaxConcurrentUploads,
+                    MaxPerUser = _options.MaxUploadsPerUser,
+                    MaxQueued = _options.MaxQueuedUploads,
+                    QueueTimeoutSeconds = _options.UploadQueueTimeoutSeconds,
+                });
+            }
+
+            AddRestartRequirements(result);
+
+            // ---------------------------------------------------------- 落盘
+
+            var saved = PersistData(result.Changed, saveDataFlagChanged);
+            result.Saved = saved;
+
+            if (result.Changed.Count == 0)
+            {
+                // 什么都没变：不写盘、不记审计，但也不是错误
+                return result;
+            }
+
+            _audit.Write("settings.change", actor, ip,
+                detail: string.Join(",", result.Changed) + (saved ? " | saved" : " | not-saved"));
+
+            return result;
+        }
+
+        private SettingsResult? ApplyPublicHost(string newHost, SettingsResult result)
+        {
+            var host = newHost.Trim();
+
+            // 允许连协议一起粘进来（用户从浏览器地址栏复制是常态），只取主机名
+            if (host.Contains("://", StringComparison.Ordinal))
+            {
+                if (!Uri.TryCreate(host, UriKind.Absolute, out var parsedHost))
+                    return SettingsResult.Fail("对外访问域名格式不合法（示例：hfs.example.com 或 https://hfs.example.com）");
+
+                // 粘整条链接很常见，但链接里的路径不能**悄悄丢掉**：
+                // 丢完显出来确实是主机名，用户却以为对外地址还带着 /hfs，
+                // 分享出去才发现路径没了。这里宁可当场拒绝。
+                if (parsedHost.AbsolutePath.Trim('/').Length > 0 || parsedHost.Query.Length > 0)
+                    return SettingsResult.Fail("对外访问域名只填主机名，不要带路径或参数");
+
+                host = parsedHost.Host;
+            }
+
+            if (host.Length > 0)
+            {
+                if (host.Contains('/'))
+                    return SettingsResult.Fail("对外访问域名只填主机名，不要带路径");
+
+                if (Uri.CheckHostName(host) == UriHostNameType.Unknown)
+                    return SettingsResult.Fail("对外访问域名格式不合法（示例：hfs.example.com 或 192.168.1.10）");
+            }
+
+            _options.PublicHost = host;
+
+            // 域名只参与“地址展示与分享链接”的字符串拼接，一个 socket 都不碰，
+            // 所以它不该要求重启。立刻按同一套规则重算对外地址，
+            // 免得出现“概览已显示新域名、分享链接还是老 IP”。
+            _runtime.PublicUrls = HfsWebHost.ApplyPublicHost(_runtime.Urls, host);
+            result.Changed.Add("publicHost");
+            return null;
+        }
+
+        /// <summary>
+        /// 只有一部分设置能热更新。把需要重启的项列出来，页面才能明确告诉用户
+        /// “已保存，重启后生效”——而不是让人以为改完立刻变了。
+        /// </summary>
+        private void AddRestartRequirements(SettingsResult result)
+        {
+            foreach (var key in result.Changed)
+            {
+                if (!SettingsRestartCatalog.IsRestartRequired(key)) continue;
+
+                result.RestartRequired.Add(SettingsRestartCatalog.LabelOf(key));
+                _runtime.MarkPendingRestart(key);
+            }
+        }
+
+        private bool PersistData(List<string> changed, bool flagChanged)
+        {
+            var dataChanged = changed.Any(key => !string.Equals(key, "saveDataSettings", StringComparison.OrdinalIgnoreCase)
+                                                 && !string.Equals(key, "saveUserSettings", StringComparison.OrdinalIgnoreCase));
+
+            if (dataChanged && _options.SaveDataSettings)
+            {
+                _store.Save(includeData: true, includeUsers: false);
+                return true;
+            }
+
+            // 开关本身的取值要记住（否则用户永远关不掉“保存”），但数据不写
+            if (flagChanged)
+            {
+                _store.SaveFlags();
+                return true;
+            }
+
+            return false;
+        }
+
+        /// <summary>
+        /// 把当前“数据”设置落盘。给那些直接改了 options 字段的路径用（例如证书上传）。
+        /// 返回是否真的写了文件——没写时调用方要如实告诉用户“仅本次运行有效”。
+        /// </summary>
+        public bool PersistDataSettings()
+        {
+            if (!_options.SaveDataSettings) return false;
+            _store.Save(includeData: true, includeUsers: false);
+            return true;
+        }
+    }
+}

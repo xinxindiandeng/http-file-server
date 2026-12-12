@@ -1,0 +1,178 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:HFS.Desktop.ViewModels"
+             xmlns:net="using:HFS.Bootstrapper.Network"
+             x:Class="HFS.Desktop.Views.SettingsView"
+             x:DataType="vm:SettingsViewModel">
+
+    <Grid RowDefinitions="*,Auto" RowSpacing="10">
+    <ScrollViewer VerticalScrollBarVisibility="Auto">
+        <StackPanel Spacing="12">
+
+            <Grid ColumnDefinitions="*,*" ColumnSpacing="12">
+
+                <!-- 网络 -->
+                <Border Classes="card">
+                    <StackPanel Spacing="9">
+                        <TextBlock Text="网络与访问" Classes="section" />
+                        <Grid ColumnDefinitions="*,*" ColumnSpacing="10">
+                            <StackPanel Spacing="3">
+                                <TextBlock Text="HTTP 端口" Classes="label" />
+                                <TextBox Classes="field" Text="{Binding EditPort}" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Spacing="3">
+                                <TextBlock Text="监听地址" Classes="label" />
+                                <ComboBox Classes="field" ItemsSource="{Binding BindCandidates}"
+                                          SelectedItem="{Binding SelectedBind}">
+                                    <ComboBox.ItemTemplate>
+                                        <DataTemplate x:DataType="net:LocalAddress">
+                                            <TextBlock Text="{Binding Label}" FontSize="12" />
+                                        </DataTemplate>
+                                    </ComboBox.ItemTemplate>
+                                </ComboBox>
+                            </StackPanel>
+                        </Grid>
+                        <StackPanel Spacing="3">
+                            <TextBlock Text="对外访问域名（留空则用监听地址）" Classes="label" />
+                            <TextBox Classes="field" Text="{Binding EditPublicHost}" />
+                        </StackPanel>
+                        <Grid ColumnDefinitions="*,*" ColumnSpacing="10">
+                            <StackPanel Spacing="3">
+                                <TextBlock Text="HTTPS 模式" Classes="label" />
+                                <ComboBox Classes="field" SelectedIndex="{Binding EditHttpsMode}">
+                                    <ComboBoxItem>仅 HTTP</ComboBoxItem>
+                                    <ComboBoxItem>HTTP + HTTPS</ComboBoxItem>
+                                    <ComboBoxItem>仅 HTTPS</ComboBoxItem>
+                                </ComboBox>
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Spacing="3">
+                                <TextBlock Text="HTTPS 端口" Classes="label" />
+                                <TextBox Classes="field" Text="{Binding EditHttpsPort}" />
+                            </StackPanel>
+                        </Grid>
+                        <TextBlock Text="{Binding PublicUrlsText}" Classes="faint" />
+                    </StackPanel>
+                </Border>
+
+                <!-- 共享目录 -->
+                <Border Grid.Column="1" Classes="card">
+                    <StackPanel Spacing="9">
+                        <TextBlock Text="共享目录" Classes="section" />
+                        <StackPanel Spacing="3">
+                            <TextBlock Text="物理路径" Classes="label" />
+                            <TextBox Classes="field" Text="{Binding EditRootPath}" />
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <Button Classes="action" Content="打开目录"
+                                    Command="{Binding OpenRootFolderCommand}" />
+                            <TextBlock Text="{Binding RootPath}" Classes="faint"
+                                       VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                                       MaxWidth="230" />
+                        </StackPanel>
+                        <StackPanel Spacing="3">
+                            <TextBlock Text="客户端下载目录" Classes="label" />
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                                <TextBox Classes="field" Text="{Binding DownloadFolder}" />
+                                <Button Grid.Column="1" Classes="action" Content="打开"
+                                        Command="{Binding OpenDownloadFolderCommand}" />
+                            </Grid>
+                        </StackPanel>
+                        <CheckBox IsChecked="{Binding MinimizeToTray}"
+                                  Content="关闭窗口后留在托盘后台运行" FontSize="12" />
+                        <TextBlock Text="关闭窗口不会退出程序；从托盘菜单可以重新打开或彻底退出。"
+                                   Classes="faint" />
+                    </StackPanel>
+                </Border>
+            </Grid>
+
+            <Grid ColumnDefinitions="*,*" ColumnSpacing="12">
+
+                <!-- 传输限制 -->
+                <Border Classes="card">
+                    <StackPanel Spacing="9">
+                        <TextBlock Text="传输限制" Classes="section" />
+                        <Grid ColumnDefinitions="*,*" RowDefinitions="Auto,Auto,Auto,Auto"
+                              ColumnSpacing="10" RowSpacing="8">
+                            <StackPanel Spacing="3">
+                                <TextBlock Text="单文件上传上限（MB）" Classes="label" />
+                                <TextBox Classes="field" Text="{Binding EditUploadLimitMb}" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Spacing="3">
+                                <TextBlock Text="下载限速（KB/s，0 不限）" Classes="label" />
+                                <TextBox Classes="field" Text="{Binding EditDownloadKbps}" />
+                            </StackPanel>
+                            <StackPanel Grid.Row="1" Spacing="3">
+                                <TextBlock Text="上传限速（KB/s，0 不限）" Classes="label" />
+                                <TextBox Classes="field" Text="{Binding EditUploadKbps}" />
+                            </StackPanel>
+                            <StackPanel Grid.Row="1" Grid.Column="1" Spacing="3">
+                                <TextBlock Text="并发下载上限" Classes="label" />
+                                <TextBox Classes="field" Text="{Binding EditMaxConcurrent}" />
+                            </StackPanel>
+                            <StackPanel Grid.Row="2" Spacing="3">
+                                <TextBlock Text="每用户并发" Classes="label" />
+                                <TextBox Classes="field" Text="{Binding EditMaxPerUser}" />
+                            </StackPanel>
+                            <StackPanel Grid.Row="2" Grid.Column="1" Spacing="3">
+                                <TextBlock Text="排队上限" Classes="label" />
+                                <TextBox Classes="field" Text="{Binding EditMaxQueued}" />
+                            </StackPanel>
+                            <StackPanel Grid.Row="3" Spacing="3">
+                                <TextBlock Text="排队超时（秒，0 不限）" Classes="label" />
+                                <TextBox Classes="field" Text="{Binding EditQueueTimeout}" />
+                            </StackPanel>
+                        </Grid>
+                    </StackPanel>
+                </Border>
+
+                <!-- 行为与运行信息 -->
+                <Border Grid.Column="1" Classes="card">
+                    <StackPanel Spacing="8">
+                        <TextBlock Text="行为与运行信息" Classes="section" />
+                        <CheckBox IsChecked="{Binding EditAllowAnonymousRead}"
+                                  Content="允许未登录访客只读浏览" FontSize="12" />
+                        <CheckBox IsChecked="{Binding EditAuditEnabled}"
+                                  Content="记录操作审计日志" FontSize="12" />
+                        <CheckBox IsChecked="{Binding EditSaveData}"
+                                  Content="把数据类设置写入配置文件" FontSize="12" />
+                        <CheckBox IsChecked="{Binding EditSaveUsers}"
+                                  Content="把账号设置写入配置文件" FontSize="12" />
+                        <Border Height="1" Background="#3364748B" Margin="0,3" />
+                        <Grid ColumnDefinitions="90,*" RowDefinitions="Auto,Auto,Auto">
+                            <TextBlock Text="版本" Classes="label" />
+                            <TextBlock Grid.Column="1" Text="{Binding VersionText}" Classes="value" />
+                            <TextBlock Grid.Row="1" Text="配置文件" Classes="label" />
+                            <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding SettingsFileText}"
+                                       Classes="faint" TextTrimming="CharacterEllipsis" />
+                            <TextBlock Grid.Row="2" Text="证书" Classes="label" />
+                            <TextBlock Grid.Row="2" Grid.Column="1" Text="{Binding CertText}"
+                                       Classes="faint" TextTrimming="CharacterEllipsis" />
+                        </Grid>
+                        <TextBlock Text="{Binding SecuritySummary}" Foreground="#B45309"
+                                   FontSize="11.5" TextWrapping="Wrap"
+                                   IsVisible="{Binding HasSecurityWarnings}" />
+                        <TextBlock Text="{Binding PendingRestartText}" Foreground="#B45309"
+                                   FontSize="11.5" TextWrapping="Wrap"
+                                   IsVisible="{Binding HasPendingRestart}" />
+                    </StackPanel>
+                </Border>
+            </Grid>
+        </StackPanel>
+    </ScrollViewer>
+
+        <!-- 保存栏固定在底部：设置项再长，保存按钮也不用去找 -->
+        <Border Grid.Row="1" Classes="card" Padding="14,9">
+            <Grid ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="8">
+                <TextBlock Text="{Binding SettingsMessage}" FontSize="11.5"
+                           Foreground="{Binding SettingsMessageBrush}"
+                           VerticalAlignment="Center" TextWrapping="Wrap" />
+                <Button Grid.Column="1" Classes="action" Content="重新读取"
+                        Command="{Binding ReloadSettingsCommand}" />
+                <Button Grid.Column="2" Classes="action" Content="重启服务"
+                        Command="{Binding RestartServerCommand}" />
+                <Button Grid.Column="3" Classes="primary" Content="保存设置"
+                        Command="{Binding SaveSettingsCommand}" />
+            </Grid>
+        </Border>
+    </Grid>
+</UserControl>

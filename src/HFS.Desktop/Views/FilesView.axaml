@@ -1,0 +1,315 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:HFS.Desktop.ViewModels"
+             x:Class="HFS.Desktop.Views.FilesView"
+             x:DataType="vm:FilesViewModel">
+
+    <UserControl.Styles>
+        <Style Selector="StackPanel.dim">
+            <Setter Property="Opacity" Value="0.4" />
+        </Style>
+        <Style Selector="Button.crumb">
+            <Setter Property="Background" Value="#EEF2F9" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Padding" Value="9,3" />
+            <Setter Property="CornerRadius" Value="999" />
+            <Setter Property="FontSize" Value="11.5" />
+            <Setter Property="Foreground" Value="#475569" />
+        </Style>
+        <Style Selector="Button.crumb:pointerover">
+            <Setter Property="Background" Value="#E1EAF9" />
+            <Setter Property="Foreground" Value="#1D4ED8" />
+        </Style>
+    </UserControl.Styles>
+
+    <Grid>
+        <Grid RowDefinitions="Auto,Auto,*" RowSpacing="10">
+
+            <!-- 工具条：上一级 + 面包屑 + 刷新 -->
+            <Border Classes="card" Padding="10,7">
+                <Grid ColumnDefinitions="Auto,*,Auto,Auto">
+                    <Button Classes="action" Content="↑ 上一级" Command="{Binding GoUpCommand}" />
+                    <ItemsControl Grid.Column="1" ItemsSource="{Binding Breadcrumbs}"
+                                  VerticalAlignment="Center" Margin="10,0">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <StackPanel Orientation="Horizontal" Spacing="2" />
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="vm:PathSegment">
+                                <Button Classes="crumb" Content="{Binding Name}"
+                                        Command="{Binding Command}" />
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                    <TextBlock Grid.Column="2" Text="{Binding SelectionText}" Classes="muted"
+                               VerticalAlignment="Center" Margin="0,0,10,0" />
+                    <Button Grid.Column="3" Classes="action" Content="刷新"
+                            Command="{Binding RefreshFolderCommand}" />
+                </Grid>
+            </Border>
+
+            <!-- 当前目录状态 + 加入下载清单 -->
+            <Grid Grid.Row="1" ColumnDefinitions="*,Auto">
+                <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                    <TextBlock Text="{Binding CurrentFolderTitle}" FontSize="13" FontWeight="SemiBold"
+                               Foreground="{StaticResource TextMain}" />
+                    <TextBlock Text="{Binding FolderStatus}" Classes="muted" VerticalAlignment="Center" />
+                </StackPanel>
+                <Button Grid.Column="1" Classes="primary" Content="加入下载清单"
+                        Command="{Binding AddSelectionToQueueCommand}" />
+            </Grid>
+
+            <!-- 树 / 列表 / 下载清单 三栏 -->
+            <Grid Grid.Row="2" ColumnDefinitions="218,*,308" ColumnSpacing="10">
+
+                <!-- 目录树 -->
+                <Border Classes="card" Padding="10">
+                    <Grid RowDefinitions="Auto,*">
+                        <TextBlock Text="共享目录" Classes="section" />
+                        <TreeView Grid.Row="1" x:Name="FolderTree"
+                                  ItemsSource="{Binding FileRoots}"
+                                  SelectionChanged="OnFolderSelected">
+                            <TreeView.Styles>
+                                <Style Selector="TreeViewItem">
+                                    <Setter Property="IsExpanded" Value="{Binding IsExpanded, Mode=TwoWay}" />
+                                </Style>
+                            </TreeView.Styles>
+                            <TreeView.ItemTemplate>
+                                <TreeDataTemplate ItemsSource="{Binding Children}"
+                                                  x:DataType="vm:FolderNode">
+                                    <StackPanel Orientation="Horizontal" Spacing="6"
+                                                Classes.dim="{Binding !CanRead}"
+                                                ToolTip.Tip="{Binding Hint}">
+                                        <TextBlock Text="▣" FontSize="12" Foreground="#2563EB"
+                                                   VerticalAlignment="Center" />
+                                        <TextBlock Text="{Binding Name}" FontSize="12" />
+                                    </StackPanel>
+                                </TreeDataTemplate>
+                            </TreeView.ItemTemplate>
+                        </TreeView>
+                    </Grid>
+                </Border>
+
+                <!-- 文件列表 -->
+                <Border Grid.Column="1" Classes="card" Padding="12,10">
+                    <Grid RowDefinitions="Auto,Auto,*">
+                        <Grid ColumnDefinitions="34,22,*,92,104" Margin="2,0,2,6">
+                            <TextBlock Grid.Column="2" Text="名称" Classes="label" />
+                            <TextBlock Grid.Column="3" Text="大小" Classes="label" />
+                            <TextBlock Grid.Column="4" Text="修改时间" Classes="label" />
+                        </Grid>
+
+                        <!-- 常驻拖放提示：拖拽遮罩只在拖动时出现，平时也要告诉用户能上传 -->
+                        <Border Grid.Row="1" Classes="dropHint" Margin="0,0,0,8"
+                                IsVisible="{Binding CanWriteHere}" Cursor="Hand"
+                                PointerPressed="OnPickUploadFiles">
+                            <StackPanel Orientation="Horizontal" Spacing="8"
+                                        HorizontalAlignment="Center">
+                                <TextBlock Text="⇪" FontSize="14" Foreground="#2563EB"
+                                           VerticalAlignment="Center" />
+                                <TextBlock Text="拖放文件到这里上传，或点击选择文件" FontSize="11.5"
+                                           Foreground="#475569" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Border>
+
+                        <ListBox Grid.Row="2" x:Name="FileList" Classes="files"
+                                 ItemsSource="{Binding CurrentItems}"
+                                 DoubleTapped="OnFileDoubleTapped"
+                                 HorizontalAlignment="Stretch"
+                                 Background="Transparent" BorderThickness="0">
+                            <ListBox.ItemTemplate>
+                                <DataTemplate x:DataType="vm:FileRow">
+                                    <Grid ColumnDefinitions="34,22,*,92,104" Margin="0,5">
+                                        <CheckBox IsChecked="{Binding IsSelected}"
+                                                  IsVisible="{Binding !IsFolder}"
+                                                  VerticalAlignment="Center" Margin="0" />
+                                        <TextBlock Grid.Column="1" Text="{Binding Glyph}" FontSize="13"
+                                                   Foreground="#3B82F6" VerticalAlignment="Center" />
+                                        <Grid Grid.Column="2" ColumnDefinitions="*,Auto"
+                                              VerticalAlignment="Center">
+                                            <TextBlock Text="{Binding Name}" FontSize="12.5"
+                                                       TextTrimming="CharacterEllipsis"
+                                                       ToolTip.Tip="{Binding Description}" />
+                                            <TextBlock Grid.Column="1" Text="已在清单" FontSize="10"
+                                                       Foreground="#B45309" Margin="6,0,0,0"
+                                                       VerticalAlignment="Center"
+                                                       IsVisible="{Binding InQueue}" />
+                                        </Grid>
+                                        <TextBlock Grid.Column="3" Text="{Binding SizeText}"
+                                                   Classes="muted" VerticalAlignment="Center" />
+                                        <TextBlock Grid.Column="4" Text="{Binding ModifiedText}"
+                                                   Classes="faint" VerticalAlignment="Center" />
+                                    </Grid>
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
+
+                        <TextBlock Grid.Row="2" Text="这个目录是空的，或当前身份没有可读内容。"
+                                   Classes="muted" HorizontalAlignment="Center"
+                                   VerticalAlignment="Center"
+                                   IsVisible="{Binding !HasCurrentItems}" />
+                    </Grid>
+                </Border>
+
+                <!-- 下载清单（按目录分组 = 文件树） -->
+                <Border Grid.Column="2" Classes="card" Padding="12,10">
+                    <Grid RowDefinitions="Auto,Auto,*,Auto">
+
+                        <Grid ColumnDefinitions="*,Auto">
+                            <TextBlock Text="下载清单" Classes="section" />
+                            <TextBlock Grid.Column="1" Text="{Binding Downloads.QueueSummary}" Classes="faint"
+                                       VerticalAlignment="Center" />
+                        </Grid>
+
+                        <!-- 保存目录 -->
+                        <Grid Grid.Row="1" RowDefinitions="Auto,Auto,Auto" Margin="0,0,0,8">
+                            <TextBlock Text="保存到" Classes="label" />
+                            <TextBox Grid.Row="1" Classes="field" Text="{Binding Downloads.DownloadFolder}" />
+                            <StackPanel Grid.Row="2" Orientation="Horizontal" Spacing="6"
+                                        HorizontalAlignment="Right" Margin="0,5,0,0">
+                                <Button Classes="action" Content="选择目录"
+                                        Click="OnPickDownloadFolder" />
+                                <Button Classes="action" Content="打开"
+                                        Command="{Binding Downloads.OpenDownloadFolderCommand}" />
+                            </StackPanel>
+                        </Grid>
+
+                        <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">
+                            <StackPanel Spacing="8">
+
+                                <ItemsControl ItemsSource="{Binding Downloads.DownloadGroups}">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate x:DataType="vm:DownloadGroup">
+                                            <Border Background="#99FFFFFF" CornerRadius="10"
+                                                    Padding="9" Margin="0,0,0,8">
+                                                <StackPanel Spacing="6">
+                                                    <Grid ColumnDefinitions="Auto,*,Auto">
+                                                        <CheckBox IsChecked="{Binding IsSelected}"
+                                                                  VerticalAlignment="Center" Margin="0" />
+                                                        <StackPanel Grid.Column="1" Margin="6,0,0,0">
+                                                            <TextBlock Text="{Binding DisplayPath}"
+                                                                       FontSize="12" FontWeight="SemiBold"
+                                                                       TextTrimming="CharacterEllipsis" />
+                                                            <TextBlock Text="{Binding Summary}" Classes="faint" />
+                                                        </StackPanel>
+                                                        <Button Grid.Column="2" Classes="ghost" Content="×"
+                                                                Command="{Binding RemoveCommand}" />
+                                                    </Grid>
+
+                                                    <ItemsControl ItemsSource="{Binding Items}">
+                                                        <ItemsControl.ItemTemplate>
+                                                            <DataTemplate x:DataType="vm:DownloadItem">
+                                                                <Grid ColumnDefinitions="Auto,*,Auto"
+                                                                      Margin="0,4">
+                                                                    <CheckBox IsChecked="{Binding IsSelected}"
+                                                                              VerticalAlignment="Center"
+                                                                              Margin="0" />
+                                                                    <StackPanel Grid.Column="1"
+                                                                                Margin="6,0,4,0"
+                                                                                Spacing="3">
+                                                                        <Grid ColumnDefinitions="*,Auto">
+                                                                            <TextBlock Text="{Binding Name}"
+                                                                                       FontSize="11.5"
+                                                                                       TextTrimming="CharacterEllipsis" />
+                                                                            <TextBlock Grid.Column="1"
+                                                                                       Text="{Binding SizeText}"
+                                                                                       Classes="faint" />
+                                                                        </Grid>
+                                                                        <ProgressBar Height="4"
+                                                                                     Value="{Binding Progress}"
+                                                                                     Maximum="100" />
+                                                                        <Grid ColumnDefinitions="*,Auto,Auto">
+                                                                            <TextBlock Text="{Binding StateText}"
+                                                                                       Classes="faint" />
+                                                                            <TextBlock Grid.Column="1"
+                                                                                       Text="{Binding SpeedText}"
+                                                                                       Classes="faint"
+                                                                                       Margin="0,0,8,0" />
+                                                                            <TextBlock Grid.Column="2"
+                                                                                       Text="{Binding ProgressText}"
+                                                                                       Classes="faint" />
+                                                                        </Grid>
+                                                                    </StackPanel>
+                                                                    <Button Grid.Column="2" Classes="ghost"
+                                                                            Content="×"
+                                                                            Command="{Binding RemoveCommand}" />
+                                                                </Grid>
+                                                            </DataTemplate>
+                                                        </ItemsControl.ItemTemplate>
+                                                    </ItemsControl>
+                                                </StackPanel>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+
+                                <!-- 拖拽上传任务 -->
+                                <StackPanel Spacing="4" IsVisible="{Binding Uploads.HasItems}">
+                                    <Grid ColumnDefinitions="*,Auto">
+                                        <TextBlock Text="本机上传" FontSize="12" FontWeight="SemiBold" />
+                                        <Button Grid.Column="1" Classes="ghost" Content="清空"
+                                                Command="{Binding Uploads.ClearCommand}" />
+                                    </Grid>
+                                    <ItemsControl ItemsSource="{Binding Uploads.Items}">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate x:DataType="vm:UploadRow">
+                                                <StackPanel Spacing="2" Margin="0,3">
+                                                    <Grid ColumnDefinitions="*,Auto">
+                                                        <TextBlock Text="{Binding Name}" FontSize="11.5"
+                                                                   TextTrimming="CharacterEllipsis" />
+                                                        <TextBlock Grid.Column="1" Text="{Binding SizeText}"
+                                                                   Classes="faint" />
+                                                    </Grid>
+                                                    <ProgressBar Height="4" Value="{Binding Progress}"
+                                                                 Maximum="100" />
+                                                    <Grid ColumnDefinitions="*,Auto,Auto">
+                                                        <TextBlock Text="{Binding StateText}"
+                                                                   Classes="faint" />
+                                                        <TextBlock Grid.Column="1" Text="{Binding SpeedText}"
+                                                                   Classes="faint" Margin="0,0,8,0" />
+                                                        <TextBlock Grid.Column="2" Text="{Binding ProgressText}"
+                                                                   Classes="faint" />
+                                                    </Grid>
+                                                </StackPanel>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </StackPanel>
+
+                                <TextBlock Text="还没有勾选文件。在中间的列表里勾选后点「加入下载清单」。"
+                                           Classes="muted" IsVisible="{Binding !Downloads.HasDownloads}" />
+                            </StackPanel>
+                        </ScrollViewer>
+
+                        <StackPanel Grid.Row="3" Spacing="7" Margin="0,8,0,0">
+                            <TextBlock Text="{Binding Downloads.DownloadStatus}" Classes="faint" MaxLines="3"
+                                       TextWrapping="Wrap" />
+                            <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6">
+                                <Button Classes="primary" Content="开始下载"
+                                        Command="{Binding Downloads.StartDownloadsCommand}" />
+                                <Button Grid.Column="1" Classes="action" Content="取消"
+                                        Command="{Binding Downloads.CancelDownloadsCommand}" />
+                                <Button Grid.Column="2" Classes="action" Content="重置"
+                                        Command="{Binding Downloads.ResetQueueCommand}" />
+                            </Grid>
+                        </StackPanel>
+                    </Grid>
+                </Border>
+            </Grid>
+        </Grid>
+
+        <!-- 拖拽遮罩 -->
+        <Border IsVisible="{Binding IsDragOver}" Background="#CC1D4ED8" CornerRadius="14"
+                IsHitTestVisible="False">
+            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="8">
+                <TextBlock Text="⇪" FontSize="44" Foreground="White" HorizontalAlignment="Center" />
+                <TextBlock Text="松开即可上传到当前目录" FontSize="17" FontWeight="SemiBold"
+                           Foreground="White" HorizontalAlignment="Center" />
+                <TextBlock Text="{Binding CurrentPath}" FontSize="12" Foreground="#DBEAFE"
+                           HorizontalAlignment="Center" />
+            </StackPanel>
+        </Border>
+    </Grid>
+</UserControl>

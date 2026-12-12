@@ -1,0 +1,94 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:HFS.Desktop.ViewModels"
+             x:Class="HFS.Desktop.Views.TransfersView"
+             x:DataType="vm:TransfersViewModel">
+
+    <Grid RowDefinitions="Auto,Auto,*" RowSpacing="10">
+
+        <Border Classes="card">
+            <Grid ColumnDefinitions="*,*,*">
+                <StackPanel Spacing="4">
+                    <TextBlock Text="当前传输" Classes="label" />
+                    <TextBlock Text="{Binding TransferSummary}" FontSize="17" FontWeight="SemiBold"
+                               Foreground="{StaticResource TextMain}" />
+                </StackPanel>
+                <StackPanel Grid.Column="1" Spacing="4">
+                    <TextBlock Text="并发限制" Classes="label" />
+                    <TextBlock Text="{Binding TransferLimitText}" Classes="value" />
+                </StackPanel>
+                <StackPanel Grid.Column="2" Spacing="4">
+                    <TextBlock Text="累计统计" Classes="label" />
+                    <TextBlock Text="{Binding TransferCountersText}" Classes="value" />
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <Border Grid.Row="1" Classes="card">
+            <StackPanel>
+                <TextBlock Text="排队等待" Classes="section" />
+                <ItemsControl ItemsSource="{Binding Queue}">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="vm:QueuedRow">
+                            <Grid ColumnDefinitions="*,160,110,80" Margin="0,4">
+                                <TextBlock Text="{Binding FileName}" FontSize="12"
+                                           TextTrimming="CharacterEllipsis" />
+                                <TextBlock Grid.Column="1" Text="{Binding Path}" Classes="faint"
+                                           TextTrimming="CharacterEllipsis" />
+                                <TextBlock Grid.Column="2" Text="{Binding User}" Classes="muted" />
+                                <TextBlock Grid.Column="3" Text="{Binding WaitText}" Classes="faint"
+                                           HorizontalAlignment="Right" />
+                            </Grid>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+                <TextBlock Text="当前没有排队任务。" Classes="muted" IsVisible="{Binding !HasQueue}" />
+            </StackPanel>
+        </Border>
+
+        <Border Grid.Row="2" Classes="card">
+            <Grid RowDefinitions="Auto,*">
+                <TextBlock Text="正在传输" Classes="section" />
+                <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+                    <ItemsControl ItemsSource="{Binding Transfers}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="vm:TransferRow">
+                                <Border Padding="0,8" BorderBrush="#F0F3F8" BorderThickness="0,0,0,1">
+                                    <Grid ColumnDefinitions="*,150,110,70">
+                                        <StackPanel Spacing="4">
+                                            <TextBlock Text="{Binding FileName}" FontSize="12.5"
+                                                       FontWeight="SemiBold" />
+                                            <TextBlock Text="{Binding Path}" Classes="faint"
+                                                       TextTrimming="CharacterEllipsis" />
+                                            <ProgressBar Height="5" Value="{Binding Progress}"
+                                                         Maximum="100" />
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="1" Spacing="3" Margin="10,0"
+                                                    VerticalAlignment="Center">
+                                            <TextBlock Text="{Binding SizeText}" Classes="muted" />
+                                            <TextBlock Text="{Binding SpeedText}" Classes="faint" />
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="2" Spacing="3" VerticalAlignment="Center">
+                                            <TextBlock Text="{Binding User}" Classes="muted" />
+                                            <TextBlock Text="{Binding ProgressText}" Classes="faint" />
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="3" Spacing="4" VerticalAlignment="Center"
+                                                    HorizontalAlignment="Right">
+                                            <TextBlock Text="{Binding TailText}" Classes="faint"
+                                                       HorizontalAlignment="Right" />
+                                            <Button Classes="ghost" Content="取消"
+                                                    Command="{Binding CancelCommand}" />
+                                        </StackPanel>
+                                    </Grid>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </ScrollViewer>
+                <TextBlock Grid.Row="1" Text="当前没有进行中的传输。" Classes="muted"
+                           HorizontalAlignment="Center" VerticalAlignment="Center"
+                           IsVisible="{Binding !HasTransfers}" />
+            </Grid>
+        </Border>
+    </Grid>
+</UserControl>

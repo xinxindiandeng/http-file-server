@@ -1,0 +1,186 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:HFS.Desktop.ViewModels"
+             x:Class="HFS.Desktop.Views.OverviewView"
+             x:DataType="vm:DashboardViewModel">
+
+    <ScrollViewer VerticalScrollBarVisibility="Auto">
+        <StackPanel Spacing="12">
+
+            <!-- 四个指标卡 -->
+            <Grid ColumnDefinitions="*,*,*,*" ColumnSpacing="12">
+                <Border Classes="card">
+                    <StackPanel Spacing="4">
+                        <TextBlock Text="共享文件" Classes="label" />
+                        <TextBlock Text="{Binding StatFilesText}" FontSize="24" FontWeight="Bold"
+                                   Foreground="#1D4ED8" />
+                        <TextBlock Text="各共享路径一级目录" Classes="faint" />
+                    </StackPanel>
+                </Border>
+                <Border Grid.Column="1" Classes="card">
+                    <StackPanel Spacing="4">
+                        <TextBlock Text="文件总量" Classes="label" />
+                        <TextBlock Text="{Binding StatSizeText}" FontSize="24" FontWeight="Bold"
+                                   Foreground="#0F766E" />
+                        <TextBlock Text="仅统计一级目录" Classes="faint" />
+                    </StackPanel>
+                </Border>
+                <Border Grid.Column="2" Classes="card">
+                    <StackPanel Spacing="4">
+                        <TextBlock Text="可读路径" Classes="label" />
+                        <TextBlock Text="{Binding StatRootsText}" FontSize="24" FontWeight="Bold"
+                                   Foreground="#7C3AED" />
+                        <TextBlock Text="当前身份可访问 / 总数" Classes="faint" />
+                    </StackPanel>
+                </Border>
+                <Border Grid.Column="3" Classes="card">
+                    <StackPanel Spacing="4">
+                        <TextBlock Text="操作日志" Classes="label" />
+                        <TextBlock Text="{Binding StatAuditText}" FontSize="24" FontWeight="Bold"
+                                   Foreground="#B45309" />
+                        <TextBlock Text="最近读取的审计条数" Classes="faint" />
+                    </StackPanel>
+                </Border>
+            </Grid>
+
+            <Grid ColumnDefinitions="*,*" ColumnSpacing="12">
+
+                <!-- 共享路径 -->
+                <Border Classes="card">
+                    <StackPanel>
+                        <Grid ColumnDefinitions="*,Auto">
+                            <TextBlock Text="共享路径" Classes="section" />
+                            <Button Grid.Column="1" Classes="ghost" Content="浏览文件"
+                                    Command="{Binding GoFilesCommand}" />
+                        </Grid>
+
+                        <ItemsControl ItemsSource="{Binding SharedRoots}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="vm:SharedRootInfo">
+                                    <Border Padding="0,9" BorderBrush="#F0F3F8" BorderThickness="0,0,0,1">
+                                        <Grid ColumnDefinitions="Auto,*,Auto">
+                                            <TextBlock Text="▣" FontSize="14" Foreground="#2563EB"
+                                                       Margin="0,0,9,0" VerticalAlignment="Center" />
+                                            <StackPanel Grid.Column="1" Spacing="2">
+                                                <TextBlock Text="{Binding Name}" FontSize="12.5"
+                                                           FontWeight="SemiBold"
+                                                           Foreground="{StaticResource TextMain}" />
+                                                <TextBlock Text="{Binding VirtualPath}" Classes="faint" />
+                                            </StackPanel>
+                                            <StackPanel Grid.Column="2" Spacing="2" HorizontalAlignment="Right">
+                                                <TextBlock Text="{Binding CountText}" FontSize="11"
+                                                           Foreground="{StaticResource TextMuted}"
+                                                           HorizontalAlignment="Right" />
+                                                <TextBlock Text="{Binding Physical}" Classes="faint"
+                                                           MaxWidth="150" TextTrimming="CharacterEllipsis"
+                                                           HorizontalAlignment="Right" />
+                                            </StackPanel>
+                                        </Grid>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+
+                        <TextBlock Text="{Binding ScanStatus}" Classes="faint" Margin="0,8,0,0" />
+                    </StackPanel>
+                </Border>
+
+                <!-- 最近修改 -->
+                <Border Grid.Column="1" Classes="card">
+                    <StackPanel>
+                        <Grid ColumnDefinitions="*,Auto">
+                            <TextBlock Text="最近修改" Classes="section" />
+                            <TextBlock Grid.Column="1" Text="跨共享路径" Classes="faint"
+                                       VerticalAlignment="Center" />
+                        </Grid>
+
+                        <ItemsControl ItemsSource="{Binding RecentFiles}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="vm:FileRow">
+                                    <Border Padding="0,9" BorderBrush="#F0F3F8" BorderThickness="0,0,0,1">
+                                        <Grid ColumnDefinitions="Auto,*,Auto">
+                                            <TextBlock Text="{Binding Glyph}" FontSize="13"
+                                                       Foreground="#0F766E" Margin="0,0,9,0"
+                                                       VerticalAlignment="Center" />
+                                            <StackPanel Grid.Column="1" Spacing="2">
+                                                <TextBlock Text="{Binding Name}" FontSize="12.5"
+                                                           Foreground="{StaticResource TextMain}"
+                                                           TextTrimming="CharacterEllipsis" />
+                                                <TextBlock Text="{Binding KindText}" Classes="faint" />
+                                            </StackPanel>
+                                            <TextBlock Grid.Column="2" Text="{Binding ModifiedText}"
+                                                       Classes="faint" VerticalAlignment="Center" />
+                                        </Grid>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+                </Border>
+            </Grid>
+
+            <Grid ColumnDefinitions="*,*" ColumnSpacing="12">
+
+                <!-- 传输摘要 -->
+                <Border Classes="card">
+                    <StackPanel Spacing="8">
+                        <Grid ColumnDefinitions="*,Auto">
+                            <TextBlock Text="传输状态" Classes="section" />
+                            <Button Grid.Column="1" Classes="ghost" Content="查看传输"
+                                    Command="{Binding GoTransfersCommand}" />
+                        </Grid>
+                        <TextBlock Text="{Binding OverviewTransferText}" FontSize="15" FontWeight="SemiBold"
+                                   Foreground="{StaticResource TextMain}" />
+                        <TextBlock Text="客户端下载与外部用户下载都会出现在传输页。" Classes="muted" />
+                    </StackPanel>
+                </Border>
+
+                <!-- 最近操作 -->
+                <Border Grid.Column="1" Classes="card">
+                    <StackPanel>
+                        <Grid ColumnDefinitions="*,Auto">
+                            <TextBlock Text="最近操作" Classes="section" />
+                            <TextBlock Grid.Column="1" Text="按当前身份过滤" Classes="faint"
+                                       VerticalAlignment="Center" />
+                        </Grid>
+                        <ItemsControl ItemsSource="{Binding OverviewAudit}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="vm:AuditRow">
+                                    <Grid ColumnDefinitions="Auto,*,Auto" Margin="0,4">
+                                        <TextBlock Text="{Binding TimeText}" Classes="faint" Width="104" />
+                                        <TextBlock Grid.Column="1" Text="{Binding ActionText}" FontSize="11.5"
+                                                   Foreground="{StaticResource TextMain}" />
+                                        <TextBlock Grid.Column="2" Text="{Binding User}" Classes="faint" />
+                                    </Grid>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                        <TextBlock Text="暂无审计记录，服务运行并有人访问后出现。" Classes="faint"
+                                   Margin="0,6,0,0" />
+                    </StackPanel>
+                </Border>
+            </Grid>
+
+            <!-- 运行日志 -->
+            <Border Classes="card">
+                <StackPanel>
+                    <Grid ColumnDefinitions="*,Auto">
+                        <TextBlock Text="运行日志" Classes="section" />
+                        <Button Grid.Column="1" Classes="ghost" Content="清空"
+                                Command="{Binding ClearLogsCommand}" />
+                    </Grid>
+                    <ScrollViewer Height="128" VerticalScrollBarVisibility="Auto">
+                        <ItemsControl ItemsSource="{Binding Logs}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="x:String">
+                                    <TextBlock Text="{Binding}" FontSize="11.5" FontFamily="Consolas"
+                                               Foreground="#475569" />
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </ScrollViewer>
+                </StackPanel>
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

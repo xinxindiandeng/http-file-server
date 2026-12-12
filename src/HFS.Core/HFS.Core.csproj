@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- 零依赖：这个项目只描述"程序做什么"，不关心怎么被 HTTP 暴露、怎么被启动。
+       不再分 Application / Infrastructure 两层——本程序的全部业务逻辑就是
+       "虚拟路径 → 物理路径 → 文件系统调用"，一个实现、无替换需求，分层只会多出搬运代码。 -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+</Project>

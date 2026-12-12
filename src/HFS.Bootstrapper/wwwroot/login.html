@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>登录 · HFS</title>
+    <!--
+      登录界面只有一份，在 index.html 的模态框里。
+      保留这个地址是为兼容旧书签与外链，直接把人送到登录弹窗，避免两套表单各自漂移。
+    -->
+    <meta http-equiv="refresh" content="0; url=index.html#login">
+    <link rel="stylesheet" href="lib/bootstrap/bootstrap.min.css">
+    <link rel="stylesheet" href="lib/bootstrap-icons/bootstrap-icons.min.css">
+    <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<main class="container hfs-main d-flex align-items-center justify-content-center">
+    <div class="hfs-placeholder hfs-redirect-card">
+        <span class="hfs-logo"><i class="bi bi-hdd-network-fill"></i></span>
+        <div class="fw-semibold mt-2">正在前往登录页面…</div>
+        <div class="small">
+            如果没有自动跳转，请点击 <a href="index.html#login">这里</a>。
+        </div>
+        <div class="spinner-border spinner-border-sm text-primary mt-2" role="status" aria-label="正在跳转"></div>
+    </div>
+</main>
+<script src="js/redirect.js"></script>
+</body>
+</html>

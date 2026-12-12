@@ -1,0 +1,11 @@
+<Project>
+  <!--
+    统一编译产物位置：所有项目的 bin/obj 都收拢到 src/artifacts，
+    源码目录不再出现任何生成目录；相对路径以本文件所在目录为基准。
+    清理由 `dotnet clean` 或直接删除 src/artifacts 完成。
+  -->
+  <PropertyGroup>
+    <UseArtifactsOutput>true</UseArtifactsOutput>
+    <ArtifactsPath>$(MSBuildThisFileDirectory)artifacts</ArtifactsPath>
+  </PropertyGroup>
+</Project>

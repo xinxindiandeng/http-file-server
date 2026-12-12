@@ -1,0 +1,1991 @@
+/* =============================================================================
+   HFS 前端样式
+   -----------------------------------------------------------------------------
+   约定（与 SecurityHeadersExtensions 的 CSP 对齐）：
+     style-src 'self'  →  本文件之外不写 <style>，也不写 style="..." 属性。
+     需要动态尺寸（进度条宽度）时由 JS 通过 CSSOM 赋值：el.style.width = "42%"
+     —— CSSOM 赋值不受 CSP 限制，而 HTML 内联属性会。
+   ============================================================================= */
+
+:root {
+    /* 品牌色：靛蓝 → 紫，和桌面客户端保持一致 */
+    --hfs-brand-a: #2563eb;
+    --hfs-brand-b: #6d28d9;
+    --hfs-radius: 1rem;
+    --hfs-radius-sm: .65rem;
+    --hfs-line: rgba(15, 23, 42, .08);
+    --hfs-shadow: 0 1px 2px rgba(16, 24, 40, .04), 0 10px 30px -18px rgba(16, 24, 40, .28);
+    --hfs-shadow-lg: 0 18px 50px -22px rgba(16, 24, 40, .35);
+    --hfs-font: "Inter", "Segoe UI Variable", "Segoe UI", "PingFang SC",
+        "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
+}
+
+body {
+    font-family: var(--hfs-font);
+    letter-spacing: .005em;
+}
+
+/* ---------------------------------------------------------------- 修正 [hidden]
+   Bootstrap 的显示类（.d-flex / .d-block…）带 !important，而 reboot 里的
+   [hidden]{display:none!important} 出现在它之前 —— 同特异性下后者被覆盖，
+   于是 class="alert d-flex" hidden 的元素照样显示。
+   本文件在 bootstrap.min.css 之后加载，这条规则才能真的把元素藏住。 */
+[hidden] {
+    display: none !important;
+}
+
+[data-bs-theme="dark"] {
+    --hfs-brand-a: #12468f;
+    --hfs-brand-b: #08203f;
+}
+
+html, body {
+    min-height: 100%;
+}
+
+body {
+    background:
+        radial-gradient(1100px 480px at 8% -12%, rgba(37, 99, 235, .11), transparent 62%),
+        radial-gradient(900px 420px at 100% -8%, rgba(109, 40, 217, .09), transparent 58%),
+        var(--bs-tertiary-bg);
+    background-attachment: fixed;
+    -webkit-tap-highlight-color: transparent;
+}
+
+[data-bs-theme="dark"] body {
+    background:
+        radial-gradient(1100px 480px at 8% -12%, rgba(37, 99, 235, .18), transparent 62%),
+        radial-gradient(900px 420px at 100% -8%, rgba(109, 40, 217, .16), transparent 58%),
+        var(--bs-body-bg);
+    background-attachment: fixed;
+}
+
+/* 移动端把 100vh 换成 dvh，避免浏览器地址栏导致底栏被裁 */
+@supports (min-height: 100dvh) {
+    body { min-height: 100dvh; }
+}
+
+/* ---------------------------------------------------------------- 顶栏 */
+
+.hfs-header {
+    position: sticky;
+    top: 0;
+    z-index: 1030;
+    background: color-mix(in srgb, var(--bs-body-bg) 88%, transparent);
+    backdrop-filter: saturate(160%) blur(12px);
+    -webkit-backdrop-filter: saturate(160%) blur(12px);
+    box-shadow: 0 1px 0 var(--hfs-line), 0 10px 30px -26px rgba(16, 24, 40, .45);
+}
+
+.hfs-navbar {
+    background:
+        linear-gradient(120deg, #0f172a 0%, var(--hfs-brand-a) 58%, var(--hfs-brand-b) 100%);
+    padding-top: .5rem;
+    padding-bottom: .5rem;
+}
+
+.hfs-logo {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 2rem;
+    height: 2rem;
+    border-radius: .65rem;
+    background: rgba(255, 255, 255, .16);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .25);
+    font-size: 1.1rem;
+}
+
+.hfs-ver {
+    font-size: .625rem;
+    font-weight: 500;
+    opacity: .85;
+}
+
+.hfs-icon-btn {
+    --bs-btn-padding-x: .45rem;
+    --bs-btn-padding-y: .2rem;
+    border-color: rgba(255, 255, 255, .35);
+}
+
+.hfs-toolbar {
+    background: transparent;
+    border-bottom: 1px solid var(--hfs-line);
+    padding: .5rem 0;
+}
+
+/* 面包屑：可横向滚动，长路径不会把工具栏撑破 */
+.hfs-breadcrumb {
+    min-width: 0;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: thin;
+    -webkit-overflow-scrolling: touch;
+}
+
+.hfs-breadcrumb .breadcrumb {
+    --bs-breadcrumb-divider-color: var(--bs-secondary-color);
+    white-space: nowrap;
+    font-size: .9rem;
+}
+
+.hfs-breadcrumb .breadcrumb-item + .breadcrumb-item::before {
+    content: "/";
+    opacity: .5;
+}
+
+.hfs-breadcrumb a {
+    text-decoration: none;
+}
+
+/* ---------------------------------------------------------------- 主体 */
+
+.hfs-main {
+    padding: 1rem .75rem 2rem;
+    max-width: 1400px;
+}
+
+@media (min-width: 768px) {
+    .hfs-main { padding: 1.25rem 1.5rem 2.5rem; }
+}
+
+.hfs-readonly-bar {
+    border-radius: var(--hfs-radius);
+}
+
+/* 窄屏下"立即登录"会被挤成两行（立即／登录），按钮文字不该断开 */
+.hfs-readonly-bar .btn {
+    white-space: nowrap;
+}
+
+.hfs-searchrow {
+    display: flex;
+    flex-wrap: wrap;
+    gap: .5rem;
+    margin-bottom: .75rem;
+}
+
+.hfs-searchrow > * {
+    flex: 1 1 220px;
+}
+
+@media (min-width: 992px) {
+    .hfs-searchrow > * { flex: 0 1 320px; }
+    .hfs-searchrow > *:last-child { margin-left: auto; }
+}
+
+.hfs-card {
+    position: relative;
+    border-radius: var(--hfs-radius);
+    overflow: hidden;
+    border: 1px solid var(--hfs-line);
+    box-shadow: var(--hfs-shadow);
+}
+
+/* 顶部一条渐变线，给列表一个明确的视觉起点 */
+.hfs-card::before {
+    content: "";
+    position: absolute;
+    inset: 0 0 auto 0;
+    height: 3px;
+    background: linear-gradient(90deg, var(--hfs-brand-a), var(--hfs-brand-b));
+    z-index: 3;
+}
+
+.hfs-table-wrap {
+    /* 桌面端让表头在卡片内滚动时保持可见 */
+    max-height: calc(100dvh - 15rem);
+}
+
+@media (max-width: 767.98px) {
+    .hfs-table-wrap { max-height: none; }
+}
+
+/* ---------------------------------------------------------------- 表格 */
+
+.hfs-table {
+    table-layout: fixed;
+    width: 100%;
+    margin-bottom: 0;
+}
+
+.hfs-table thead th {
+    font-size: .78rem;
+    font-weight: 600;
+    letter-spacing: .05em;
+    color: var(--bs-secondary-color);
+    background: color-mix(in srgb, var(--bs-tertiary-bg) 82%, var(--bs-body-bg));
+    border-bottom: 1px solid var(--hfs-line);
+    padding: .62rem .9rem;
+    white-space: nowrap;
+    position: sticky;
+    top: 0;
+    z-index: 2;
+}
+
+.hfs-th-sort {
+    cursor: pointer;
+    user-select: none;
+}
+
+.hfs-th-sort:hover {
+    color: var(--bs-body-color);
+}
+
+.hfs-sort-icon {
+    font-size: .7rem;
+    opacity: .35;
+    margin-left: .15rem;
+}
+
+.hfs-th-sort[aria-sort="ascending"] .hfs-sort-icon,
+.hfs-th-sort[aria-sort="descending"] .hfs-sort-icon {
+    opacity: 1;
+    color: var(--bs-primary);
+}
+
+/* 排序指示图标由 JS 切换 class（bi-arrow-down-up / bi-caret-up-fill /
+   bi-caret-down-fill）。不在这里覆写 content 码点：图标字体的码点属于
+   第三方库内部实现，写死会随版本升级而错位。 */
+
+.hfs-col-name { width: auto; max-width: 0; }
+.hfs-col-size { width: 110px; }
+.hfs-col-date { width: 168px; }
+.hfs-col-actions { width: 132px; }
+
+.hfs-table tbody td {
+    padding: .58rem .9rem;
+    border-color: var(--bs-border-color-translucent);
+    font-size: .9rem;
+}
+
+.hfs-table tbody tr {
+    transition: background-color .15s ease;
+}
+
+.hfs-table tbody tr:last-child td {
+    border-bottom: 0;
+}
+
+.hfs-row {
+    cursor: default;
+}
+
+.hfs-row.is-folder {
+    cursor: pointer;
+}
+
+/* 名称列：图标 + 文本，文本超长省略而不是撑破布局 */
+.hfs-name {
+    display: flex;
+    align-items: center;
+    gap: .6rem;
+    min-width: 0;
+}
+
+.hfs-name-icon {
+    flex: 0 0 auto;
+    font-size: 1.15rem;
+    line-height: 1;
+}
+
+.hfs-name-text {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.hfs-name-text a {
+    text-decoration: none;
+    color: inherit;
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.hfs-row.is-folder .hfs-name-text a {
+    font-weight: 600;
+}
+
+.hfs-row:hover .hfs-name-text a {
+    color: var(--bs-primary);
+}
+
+/* 文件类型配色 */
+.ft-folder  { color: #f0ad4e; }
+.ft-image   { color: #20c997; }
+.ft-video   { color: #dc3545; }
+.ft-audio   { color: #6f42c1; }
+.ft-archive { color: #fd7e14; }
+.ft-code    { color: #0dcaf0; }
+.ft-doc     { color: #0d6efd; }
+.ft-pdf     { color: #d63384; }
+.ft-mount   { color: #6610f2; }
+.ft-other   { color: var(--bs-secondary-color); }
+
+[data-bs-theme="dark"] .ft-folder { color: #ffc107; }
+[data-bs-theme="dark"] .ft-doc    { color: #6ea8fe; }
+[data-bs-theme="dark"] .ft-mount  { color: #b197fc; }
+
+/* descript.ion 注释：跟在文件名后面的次要信息，宽度不够时自己省略 */
+.hfs-name-desc {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--bs-secondary-color);
+    font-size: .8rem;
+    padding-left: .5rem;
+    border-left: 1px solid var(--bs-border-color);
+}
+
+/* 挂载点徽标：不参与压缩，小屏也要看得见——挂载点的读写行为与本地目录不同 */
+.hfs-mount-tag {
+    flex: 0 0 auto;
+    margin-left: .35rem;
+    font-size: .65rem;
+    font-weight: 500;
+}
+
+/* 手机上名字本来就会被压得很窄，注释只会把名字挤没 */@media (max-width: 767.98px) {
+    .hfs-name-desc { display: none; }
+}
+
+.hfs-size,
+.hfs-date {
+    color: var(--bs-secondary-color);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+.hfs-date {
+    font-size: .82rem;
+}
+
+.hfs-actions {
+    display: flex;
+    gap: .15rem;
+    justify-content: flex-end;
+}
+
+.hfs-actions .btn {
+    --bs-btn-padding-x: .4rem;
+    --bs-btn-padding-y: .12rem;
+    border: 0;
+    color: var(--bs-secondary-color);
+}
+
+.hfs-actions .btn:hover {
+    color: var(--bs-primary);
+    background: var(--bs-tertiary-bg);
+}
+
+.hfs-actions .btn.hfs-danger:hover {
+    color: var(--bs-danger);
+}
+
+/* 空状态 / 加载状态 */
+.hfs-placeholder {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: .5rem;
+    padding: 3rem 1rem;
+    color: var(--bs-secondary-color);
+    text-align: center;
+}
+
+.hfs-placeholder i {
+    font-size: 2.25rem;
+    opacity: .5;
+}
+
+/* ---------------------------------------------------------------- 移动端卡片化 */
+/* 不重建 DOM：同一份表格在窄屏通过 CSS 变成卡片列表。
+   实现要点（踩过的坑）：
+   - 不能用 position:absolute 把操作列钉到角落：Bootstrap 给每个 td 都铺了不透明
+     背景色，绝对定位的 td 会被绘制在上层，正好盖住"大小/修改时间"这两格文字。
+   - 所以用 flex 换行：名称独占一行，下面一行依次是 大小 / 时间 / 操作（操作靠右撑开）。 */
+@media (max-width: 767.98px) {
+    .hfs-table,
+    .hfs-table tbody {
+        display: block;
+        width: 100%;
+    }
+
+    .hfs-table thead { display: none; }
+
+    .hfs-table tbody tr {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        border: 1px solid var(--bs-border-color);
+        border-radius: var(--hfs-radius);
+        margin: .5rem .6rem;
+        padding: .55rem .7rem;
+        background: var(--bs-body-bg);
+    }
+
+    .hfs-table tbody tr + tr { margin-top: .5rem; }
+
+    .hfs-table tbody td {
+        display: block;
+        width: auto;
+        border: 0;
+        padding: 0;
+    }
+
+    .hfs-table tbody tr:last-child td { border-bottom: 0; }
+
+    /* 名称独占整行，长文件名才轮得到省略号。
+       min-width:0 是必须的：flex 项的 min-width 默认是 auto（= min-content），
+       一个很长的文件名会把卡片撑出容器，被外层 overflow:hidden 硬切掉，
+       连省略号都不会出现。 */
+    .hfs-table tbody td.hfs-col-name {
+        flex: 1 1 100%;
+        min-width: 0;
+        max-width: none;
+    }
+
+    .hfs-name {
+        font-size: .95rem;
+    }
+
+    .hfs-table tbody td.hfs-col-size,
+    .hfs-table tbody td.hfs-col-date {
+        flex: 0 0 auto;
+        margin-top: .25rem;
+        margin-right: .55rem;
+        font-size: .78rem;
+    }
+
+    /* 撑满剩余宽度并把按钮推到最右 */
+    .hfs-table tbody td.hfs-col-actions {
+        display: flex;
+        flex: 1 1 auto;
+        justify-content: flex-end;
+        width: auto;
+        margin-top: .25rem;
+    }
+
+    .hfs-actions .btn {
+        --bs-btn-padding-x: .45rem;
+        --bs-btn-padding-y: .2rem;
+        font-size: .95rem;
+    }
+
+    .hfs-footer { font-size: .85rem; }
+}
+
+/* ---------------------------------------------------------------- 分页 */
+
+.hfs-footer {
+    background: var(--bs-body-bg);
+    border-top: 1px solid var(--bs-border-color);
+    padding: .5rem .85rem;
+}
+
+.hfs-footer .pagination {
+    --bs-pagination-border-radius: .4rem;
+    flex-wrap: wrap;
+}
+
+/* ---------------------------------------------------------------- 拖拽遮罩 */
+
+.hfs-dropzone {
+    position: fixed;
+    inset: 0;
+    z-index: 1080;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(13, 110, 253, .12);
+    backdrop-filter: blur(2px);
+}
+
+.hfs-dropzone-inner {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 2.5rem 3rem;
+    border: 2px dashed var(--bs-primary);
+    border-radius: 1.25rem;
+    background: var(--bs-body-bg);
+    box-shadow: 0 1rem 3rem rgba(0, 0, 0, .18);
+    text-align: center;
+}
+
+.hfs-dropzone-inner i {
+    font-size: 3rem;
+    color: var(--bs-primary);
+}
+
+/* ---------------------------------------------------------------- 上传抽屉 */
+
+.hfs-drawer {
+    --bs-offcanvas-width: 420px;
+    max-width: 100vw;
+}
+
+.hfs-upload-item {
+    display: flex;
+    align-items: center;
+    gap: .6rem;
+    padding: .55rem .85rem;
+}
+
+.hfs-upload-info {
+    min-width: 0;
+    flex: 1 1 auto;
+}
+
+.hfs-upload-name {
+    font-size: .85rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.hfs-upload-meta {
+    font-size: .72rem;
+    color: var(--bs-secondary-color);
+}
+
+.hfs-upload-progress {
+    height: 4px;
+    margin-top: .3rem;
+    border-radius: 2px;
+    background: var(--bs-tertiary-bg);
+    overflow: hidden;
+}
+
+.hfs-upload-progress > span {
+    display: block;
+    height: 100%;
+    width: 0;
+    border-radius: 2px;
+    background: var(--bs-primary);
+    transition: width .15s linear;
+}
+
+.hfs-upload-item.is-done .hfs-upload-progress > span { background: var(--bs-success); }
+.hfs-upload-item.is-error .hfs-upload-progress > span { background: var(--bs-danger); }
+
+.hfs-upload-state { flex: 0 0 auto; font-size: 1rem; }
+.hfs-upload-item.is-done .hfs-upload-state { color: var(--bs-success); }
+.hfs-upload-item.is-error .hfs-upload-state { color: var(--bs-danger); }
+
+/* ---------------------------------------------------------------- Toast */
+
+.hfs-toasts {
+    z-index: 1090;
+    max-width: min(380px, 92vw);
+}
+
+.hfs-toasts .toast {
+    --bs-toast-max-width: 100%;
+}
+
+/* ---------------------------------------------------------------- 可访问性 */
+
+:focus-visible {
+    outline: 2px solid var(--bs-primary);
+    outline-offset: 2px;
+}
+
+.hfs-table tbody tr:focus-within {
+    background: var(--bs-tertiary-bg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    * {
+        transition-duration: .01ms !important;
+        animation-duration: .01ms !important;
+    }
+}
+
+/* =============================================================================
+   设置面板与安全提示（装饰性 + 结构，不写内联样式）
+   ============================================================================= */
+
+.hfs-security-bar {
+    border-radius: var(--hfs-radius);
+    border-left: 4px solid var(--bs-warning);
+}
+
+.hfs-security-bar ul {
+    margin-top: .15rem;
+}
+
+.hfs-settings {
+    --bs-offcanvas-width: 520px;
+    max-width: 100vw;
+}
+
+@media (max-width: 575.98px) {
+    .hfs-settings { --bs-offcanvas-width: 100vw; }
+}
+
+.hfs-settings-nav {
+    padding: .5rem .75rem;
+    border-bottom: 1px solid var(--bs-border-color);
+    background: var(--bs-tertiary-bg);
+}
+
+.hfs-settings-nav .nav-link {
+    --bs-nav-link-padding-y: .3rem;
+    --bs-nav-link-padding-x: .4rem;
+    font-size: .8rem;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: .3rem;
+    color: var(--bs-body-color);
+}
+
+.hfs-settings-nav .nav-link.active {
+    color: #fff;
+}
+
+.hfs-settings-body {
+    padding: .85rem;
+}
+
+.hfs-pane {
+    display: flex;
+    flex-direction: column;
+    gap: .75rem;
+}
+
+.hfs-setting-card {
+    border: 1px solid var(--hfs-line);
+    border-radius: var(--hfs-radius);
+    padding: .9rem 1.05rem;
+    background: var(--bs-body-bg);
+    box-shadow: 0 1px 2px rgba(16, 24, 40, .03);
+    transition: border-color .15s ease, box-shadow .15s ease;
+}
+
+.hfs-setting-card:focus-within {
+    border-color: color-mix(in srgb, var(--hfs-brand-a) 45%, var(--bs-border-color));
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--hfs-brand-a) 12%, transparent);
+}
+
+.hfs-card-title {
+    font-size: .82rem;
+    font-weight: 600;
+    color: var(--bs-secondary-color);
+    text-transform: none;
+    letter-spacing: .01em;
+    margin-bottom: .6rem;
+}
+
+.hfs-card-title i {
+    margin-right: .3rem;
+    color: var(--bs-primary);
+}
+
+.hfs-divider {
+    height: 1px;
+    background: var(--bs-border-color);
+    margin: .85rem 0;
+}
+
+/* 卡片内部的小节标题：比 .hfs-card-title 低一级，用来把"限速"和
+   "并发与队列"这两类参数分开，又不至于让一张卡片看起来像两张 */
+.hfs-subtitle {
+    font-size: .75rem;
+    font-weight: 600;
+    color: var(--bs-secondary-color);
+    letter-spacing: .02em;
+    margin-bottom: .4rem;
+}
+
+.hfs-kv {
+    display: grid;
+    grid-template-columns: 6.5rem 1fr;
+    gap: .35rem .75rem;
+    margin: 0;
+    font-size: .8rem;
+}
+
+.hfs-kv dt {
+    color: var(--bs-secondary-color);
+    font-weight: 500;
+}
+
+.hfs-kv dd {
+    margin: 0;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.hfs-mono {
+    font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+    font-size: .76rem;
+}
+
+.hfs-note {
+    display: flex;
+    gap: .5rem;
+    align-items: flex-start;
+    padding: .55rem .75rem;
+    border-radius: var(--hfs-radius);
+    background: var(--bs-warning-bg-subtle);
+    border: 1px solid var(--bs-warning-border-subtle);
+    color: var(--bs-warning-text-emphasis);
+    font-size: .8rem;
+}
+
+.hfs-warn-list {
+    margin: 0;
+    padding-left: 1.1rem;
+    font-size: .82rem;
+}
+
+.hfs-warn-list li + li {
+    margin-top: .2rem;
+}
+
+.hfs-audit-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    font-size: .74rem;
+    max-height: 14rem;
+    overflow-y: auto;
+}
+
+.hfs-audit-list li {
+    display: flex;
+    gap: .45rem;
+    padding: .22rem 0;
+    border-bottom: 1px dashed var(--bs-border-color-translucent);
+    color: var(--bs-body-color);
+}
+
+.hfs-audit-list li:last-child {
+    border-bottom: 0;
+}
+
+.hfs-audit-list .audit-time {
+    color: var(--bs-secondary-color);
+    flex: 0 0 auto;
+    font-variant-numeric: tabular-nums;
+}
+
+.hfs-audit-list .audit-action {
+    flex: 0 0 auto;
+    font-weight: 600;
+}
+
+.hfs-audit-list .audit-target {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--bs-secondary-color);
+}
+
+.hfs-user-list {
+    display: flex;
+    flex-direction: column;
+    gap: .6rem;
+}
+
+.hfs-user-card {
+    border: 1px solid var(--hfs-line);
+    border-radius: var(--hfs-radius);
+    padding: .75rem .9rem;
+    background: var(--bs-body-bg);
+    box-shadow: 0 1px 2px rgba(16, 24, 40, .03);
+}
+
+.hfs-user-card:focus-within {
+    border-color: color-mix(in srgb, var(--hfs-brand-a) 45%, var(--bs-border-color));
+}
+
+.hfs-user-head {
+    display: flex;
+    align-items: center;
+    gap: .5rem;
+    margin-bottom: .5rem;
+}
+
+.hfs-user-name {
+    font-weight: 600;
+    font-size: .88rem;
+}
+
+.hfs-rule-row {
+    display: flex;
+    gap: .35rem;
+    align-items: center;
+    margin-top: .3rem;
+}
+
+.hfs-rule-row input {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.hfs-rule-row select {
+    flex: 0 0 8.5rem;
+}
+
+.hfs-rule-empty {
+    font-size: .76rem;
+    color: var(--bs-secondary-color);
+}
+
+/* 顶栏细节：更细的阴影层次，滚动时不"浮"在半空 */
+.hfs-navbar {
+    box-shadow: inset 0 -1px 0 rgba(255, 255, 255, .08);
+}
+
+.hfs-toolbar .btn-group .btn {
+    --bs-btn-padding-y: .22rem;
+}
+
+/* 骨架占位：加载时给列表一个形状，而不是空白闪烁 */
+.hfs-skeleton {
+    display: block;
+    height: .8rem;
+    border-radius: .25rem;
+    background: linear-gradient(90deg,
+        var(--bs-tertiary-bg) 25%,
+        var(--bs-secondary-bg) 37%,
+        var(--bs-tertiary-bg) 63%);
+    background-size: 400% 100%;
+    animation: hfs-shimmer 1.4s ease infinite;
+}
+
+@keyframes hfs-shimmer {
+    0% { background-position: 100% 50%; }
+    100% { background-position: 0 50%; }
+}
+
+/* 设置抽屉打开时把 toast 上移：它固定在右下角，正好盖住抽屉底部的"保存"按钮。
+   !important 是必要的：Bootstrap 的 .bottom-0 工具类本身就是 !important。 */
+.hfs-settings-open .hfs-toasts {
+    bottom: 4.5rem !important;
+}
+
+@media (max-width: 575.98px) {
+    /* 窄屏上底栏只留按钮：提示文字会把两个按钮挤成一行半 */
+    .hfs-footer-hint { display: none; }
+}
+
+/* 管理员卡片上的说明行（它没有可编辑的规则） */
+.hfs-admin-note {
+    padding: .35rem .1rem;
+    color: var(--bs-success-text-emphasis);
+}
+
+/* =============================================================================
+   现代视觉收尾：圆角、阴影、焦点环统一，覆盖 Bootstrap 默认的直角感
+   ============================================================================= */
+
+.btn,
+.form-control,
+.form-select {
+    border-radius: var(--hfs-radius-sm);
+}
+
+.btn {
+    font-weight: 500;
+}
+
+.btn-sm {
+    border-radius: .55rem;
+}
+
+.btn-primary {
+    --bs-btn-bg: var(--hfs-brand-a);
+    --bs-btn-border-color: var(--hfs-brand-a);
+    --bs-btn-hover-bg: #1d4ed8;
+    --bs-btn-hover-border-color: #1d4ed8;
+    --bs-btn-active-bg: #1e40af;
+    --bs-btn-active-border-color: #1e40af;
+    box-shadow: 0 6px 16px -10px rgba(37, 99, 235, .9);
+}
+
+.form-control:focus,
+.form-select:focus {
+    border-color: #93c5fd;
+    box-shadow: 0 0 0 .2rem rgba(37, 99, 235, .14);
+}
+
+/* 搜索条：整组共用一层圆角与阴影，而不是每个控件各自为战 */
+.hfs-searchrow .input-group {
+    border-radius: .7rem;
+    overflow: hidden;
+    box-shadow: 0 1px 2px rgba(16, 24, 40, .05);
+}
+
+.hfs-searchrow .input-group-text {
+    background: var(--bs-body-bg);
+    border-color: var(--bs-border-color);
+    color: var(--bs-secondary-color);
+}
+
+.hfs-navbar .navbar-brand {
+    letter-spacing: .02em;
+}
+
+.hfs-navbar .btn-light {
+    border-radius: .6rem;
+}
+
+.hfs-icon-btn {
+    border-radius: .6rem;
+}
+
+.dropdown-menu {
+    border: 1px solid var(--hfs-line);
+    border-radius: .8rem;
+    box-shadow: var(--hfs-shadow-lg);
+    padding: .35rem;
+}
+
+.dropdown-item {
+    border-radius: .55rem;
+}
+
+.modal-content {
+    border: 1px solid var(--hfs-line);
+    border-radius: 1.1rem;
+    box-shadow: var(--hfs-shadow-lg);
+}
+
+.hfs-preview-body {
+    min-height: 45vh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: #0b0f14;
+    overflow: hidden;
+}
+
+.hfs-preview-media {
+    max-width: 100%;
+    max-height: 78vh;
+    object-fit: contain;
+}
+
+.hfs-preview-frame {
+    width: 100%;
+    height: 78vh;
+    border: 0;
+    background: #fff;
+}
+
+/* 文本/代码预览：只渲染视口内的行，滚动条由 spacer 撑出来 */
+.hfs-text-preview {
+    width: 100%;
+    height: 72vh;
+    display: flex;
+    flex-direction: column;
+    background: #0b0f14;
+    color: #d7e0ea;
+}
+
+.hfs-text-scroll {
+    flex: 1;
+    overflow: auto;
+    position: relative;
+    overscroll-behavior: contain;
+}
+
+.hfs-text-spacer {
+    position: relative;
+    width: 100%;
+}
+
+.hfs-text-window {
+    position: absolute;
+    left: 0;
+    min-width: 100%;
+}
+
+.hfs-text-line {
+    display: flex;
+    gap: 12px;
+    height: 20px;
+    line-height: 20px;
+    width: max-content;
+    min-width: 100%;
+    padding-right: 16px;
+    font: 12.5px/20px ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+}
+
+.hfs-text-ln {
+    flex: none;
+    width: calc(var(--ln, 4ch) + 12px);
+    text-align: right;
+    color: #5b6b7f;
+    user-select: none;
+}
+
+.hfs-text-code {
+    white-space: pre;
+    color: #d7e0ea;
+}
+
+.hfs-text-status {
+    flex: none;
+    padding: 6px 12px;
+    font-size: 11px;
+    color: #8fa1b8;
+    border-top: 1px solid rgba(255, 255, 255, .08);
+}
+
+/* 搜索条：虚拟滚动让浏览器自带查找失效，这里补一条自己的 */
+.hfs-text-search {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 12px;
+    border-bottom: 1px solid rgba(255, 255, 255, .08);
+}
+
+.hfs-text-search[hidden] {
+    display: none;
+}
+
+.hfs-text-search-input {
+    flex: 1;
+    min-width: 0;
+    padding: 4px 9px;
+    font-size: 12px;
+    color: #e7eef7;
+    background: rgba(255, 255, 255, .06);
+    border: 1px solid rgba(255, 255, 255, .12);
+    border-radius: 7px;
+    outline: none;
+}
+
+.hfs-text-search-input:focus {
+    border-color: #4f8cff;
+}
+
+.hfs-text-search-info {
+    font-size: 11px;
+    color: #9fb0c5;
+    white-space: nowrap;
+}
+
+.hfs-text-search-btn {
+    padding: 2px 9px;
+    font-size: 12px;
+    color: #cbd7e6;
+    background: rgba(255, 255, 255, .07);
+    border: 1px solid rgba(255, 255, 255, .12);
+    border-radius: 6px;
+}
+
+.hfs-text-search-btn:hover {
+    background: rgba(255, 255, 255, .14);
+}
+
+.hfs-text-hit {
+    background: #7a5c00;
+    color: #ffe9a3;
+    border-radius: 2px;
+}
+
+.hfs-text-hit-current {
+    background: #f5b301;
+    color: #1a1200;
+}
+
+/* 传输监控：路径要能截断，进度列要留够宽度，否则窄屏下进度条会挤成一条线 */
+.hfs-transfer-progress-col {
+    min-width: 160px;
+}
+
+.hfs-transfer-path {
+    max-width: 280px;
+}
+
+.offcanvas {
+    border-radius: 1.1rem 0 0 1.1rem;
+    border-left: 1px solid var(--hfs-line);
+}
+
+@media (max-width: 575.98px) {
+    .offcanvas { border-radius: 0; }
+}
+
+.toast {
+    border: 1px solid var(--hfs-line);
+    border-radius: .8rem;
+    box-shadow: var(--hfs-shadow-lg);
+}
+
+.hfs-footer {
+    background: transparent;
+    border-top: 1px solid var(--hfs-line);
+}
+
+.hfs-placeholder i {
+    color: var(--hfs-brand-a);
+    opacity: .35;
+}
+
+.hfs-readonly-bar {
+    box-shadow: 0 1px 2px rgba(16, 24, 40, .04);
+}
+
+.hfs-dropzone-inner {
+    border-color: var(--hfs-brand-a);
+    box-shadow: var(--hfs-shadow-lg);
+}
+
+.hfs-dropzone-inner i {
+    color: var(--hfs-brand-a);
+}
+
+/* =============================================================================
+   HFS 参考布局
+   -----------------------------------------------------------------------------
+   借鉴 rejetto/hfs 3：浅色应用栏 + 药丸面包屑 + 目录统计 + 内容优先的列表
+   + 常驻上传提示 + 固定在视口底部的分页条。覆盖上面较重的渐变方案。
+   ============================================================================= */
+
+/* 应用栏：从深色渐变改为浅色玻璃条，让文件内容成为视觉主角 */
+.hfs-navbar {
+    background: color-mix(in srgb, var(--bs-body-bg) 90%, transparent);
+    -webkit-backdrop-filter: saturate(150%) blur(12px);
+    backdrop-filter: saturate(150%) blur(12px);
+    padding-top: .42rem;
+    padding-bottom: .42rem;
+    box-shadow: none;
+}
+
+.hfs-header {
+    box-shadow: 0 1px 0 var(--hfs-line);
+}
+
+.hfs-navbar .navbar-brand {
+    color: var(--bs-body-color);
+    letter-spacing: .01em;
+}
+
+.hfs-navbar .hfs-logo {
+    background: linear-gradient(135deg, var(--hfs-brand-a), var(--hfs-brand-b));
+    color: #fff;
+    box-shadow: 0 6px 16px -10px rgba(37, 99, 235, .9);
+}
+
+.hfs-navbar .hfs-ver {
+    background: color-mix(in srgb, var(--hfs-brand-a) 12%, var(--bs-body-bg)) !important;
+    color: var(--hfs-brand-a) !important;
+    border: 1px solid color-mix(in srgb, var(--hfs-brand-a) 22%, transparent);
+}
+
+.hfs-navbar .hfs-icon-btn {
+    color: var(--bs-body-color);
+    background: var(--bs-body-bg);
+    border: 1px solid var(--hfs-line);
+}
+
+.hfs-navbar .hfs-icon-btn:hover {
+    color: var(--hfs-brand-a);
+    border-color: color-mix(in srgb, var(--hfs-brand-a) 40%, var(--hfs-line));
+    background: color-mix(in srgb, var(--hfs-brand-a) 6%, var(--bs-body-bg));
+}
+
+.hfs-navbar .btn-light {
+    background: var(--bs-tertiary-bg);
+    border: 1px solid var(--hfs-line);
+    color: var(--bs-body-color);
+}
+
+.hfs-toolbar {
+    background: color-mix(in srgb, var(--bs-body-bg) 90%, transparent);
+}
+
+/* 药丸面包屑：每个路径都是一颗可点的胶囊 */
+.hfs-breadcrumb .breadcrumb {
+    align-items: center;
+    gap: .15rem;
+    font-size: .85rem;
+}
+
+.hfs-breadcrumb .breadcrumb-item {
+    display: inline-flex;
+    align-items: center;
+}
+
+.hfs-breadcrumb .breadcrumb-item + .breadcrumb-item {
+    padding-left: .2rem;
+}
+
+/* 不再用 "/" 分隔符，胶囊本身就是层级 */
+.hfs-breadcrumb .breadcrumb-item + .breadcrumb-item::before {
+    content: "";
+    padding: 0;
+}
+
+.hfs-breadcrumb .breadcrumb-item a,
+.hfs-breadcrumb .breadcrumb-item.active {
+    display: inline-flex;
+    align-items: center;
+    gap: .3rem;
+    padding: .2rem .7rem;
+    border-radius: 999px;
+    line-height: 1.5;
+    color: var(--bs-body-color);
+    background: var(--bs-tertiary-bg);
+    transition: background-color .15s ease, color .15s ease;
+}
+
+.hfs-breadcrumb .breadcrumb-item a:hover {
+    background: color-mix(in srgb, var(--hfs-brand-a) 12%, var(--bs-body-bg));
+    color: var(--hfs-brand-a);
+    text-decoration: none;
+}
+
+.hfs-breadcrumb .breadcrumb-item.active {
+    background: color-mix(in srgb, var(--hfs-brand-a) 14%, var(--bs-body-bg));
+    color: var(--hfs-brand-a);
+    font-weight: 600;
+}
+
+/* 目录统计（N 个文件夹 · M 个文件 · 大小） */
+.hfs-folder-stats {
+    font-size: .78rem;
+    color: var(--bs-secondary-color);
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+}
+
+/* 内容优先：不需要把列表拉满整屏 */
+.hfs-main {
+    max-width: 1180px;
+}
+
+/* 常驻上传提示条 */
+.hfs-uploadstrip {
+    display: flex;
+    align-items: center;
+    gap: .6rem;
+    margin-bottom: .75rem;
+    padding: .55rem .9rem;
+    font-size: .86rem;
+    color: var(--bs-body-color);
+    background: color-mix(in srgb, var(--hfs-brand-a) 5%, var(--bs-body-bg));
+    border: 1px dashed color-mix(in srgb, var(--hfs-brand-a) 38%, var(--bs-border-color));
+    border-radius: var(--hfs-radius);
+    cursor: pointer;
+    transition: background-color .15s ease, border-color .15s ease;
+}
+
+.hfs-uploadstrip:hover {
+    background: color-mix(in srgb, var(--hfs-brand-a) 9%, var(--bs-body-bg));
+    border-color: var(--hfs-brand-a);
+}
+
+.hfs-uploadstrip i {
+    font-size: 1.05rem;
+    color: var(--hfs-brand-a);
+}
+
+.hfs-uploadstrip-hint {
+    margin-left: auto;
+    font-size: .72rem;
+    color: var(--bs-secondary-color);
+}
+
+@media (max-width: 575.98px) {
+    .hfs-uploadstrip-hint { display: none; }
+    .hfs-folder-stats { display: none; }
+}
+
+/* 列表：更轻的表头、紧凑行距、整行悬停 */
+.hfs-card {
+    box-shadow: 0 1px 2px rgba(16, 24, 40, .04), 0 8px 24px -22px rgba(16, 24, 40, .3);
+}
+
+.hfs-table-wrap {
+    max-height: calc(100dvh - 17rem);
+}
+
+.hfs-table thead th {
+    background: color-mix(in srgb, var(--bs-tertiary-bg) 60%, var(--bs-body-bg));
+    padding: .5rem .85rem;
+    font-size: .74rem;
+}
+
+.hfs-table tbody td {
+    padding: .5rem .85rem;
+}
+
+.hfs-table tbody tr:hover > * {
+    --bs-table-bg-state: color-mix(in srgb, var(--hfs-brand-a) 5%, transparent);
+}
+
+.hfs-name-icon {
+    font-size: 1.05rem;
+}
+
+.hfs-row.is-folder .hfs-name-text a {
+    font-weight: 600;
+}
+
+/* 分页条：像 HFS 一样固定在视口底部，滚动时不跟着列表跑掉 */
+.hfs-footer {
+    position: sticky;
+    bottom: 0;
+    z-index: 5;
+    margin-top: .6rem;
+    padding: .45rem .8rem;
+    background: color-mix(in srgb, var(--bs-body-bg) 90%, transparent);
+    -webkit-backdrop-filter: saturate(150%) blur(10px);
+    backdrop-filter: saturate(150%) blur(10px);
+    border: 1px solid var(--hfs-line);
+    border-radius: var(--hfs-radius-sm);
+    box-shadow: 0 -8px 22px -18px rgba(16, 24, 40, .45);
+}
+
+.hfs-footer .form-select {
+    border-radius: .5rem;
+}
+
+/* 登录跳转页：一张居中卡片，和应用栏同一套品牌视觉 */
+.hfs-redirect-card {
+    margin-top: 12vh;
+    padding: 2.2rem 2.4rem;
+    background: var(--bs-body-bg);
+    border: 1px solid var(--hfs-line);
+    border-radius: var(--hfs-radius);
+    box-shadow: var(--hfs-shadow);
+}
+
+.hfs-redirect-card .hfs-logo {
+    width: 2.6rem;
+    height: 2.6rem;
+    font-size: 1.3rem;
+    background: linear-gradient(135deg, var(--hfs-brand-a), var(--hfs-brand-b));
+    color: #fff;
+    box-shadow: 0 8px 20px -12px rgba(37, 99, 235, .9);
+}
+
+/* =============================================================================
+   现代化布局（第二轮）
+   -----------------------------------------------------------------------------
+   1. 顶栏与内容区共用同一列宽，视觉边线对齐
+   2. 主体改为纵向弹性布局，分页条始终沉在视口底部
+   3. 搜索条、表格、行图标与操作按钮统一为轻量卡片语汇
+   4. 窄屏自动退化为卡片列表，底栏恢复文档流避免遮挡内容
+   ============================================================================= */
+
+/* 统一内容列宽：顶栏、工具栏、列表、底栏左右边线完全对齐 */
+.hfs-container {
+    width: 100%;
+    max-width: 1180px;
+    margin-inline: auto;
+}
+
+.hfs-navbar {
+    padding-top: .45rem;
+    padding-bottom: .45rem;
+}
+
+/* 顶栏右侧按钮统一胶囊化 */
+.hfs-navbar #accountBtn {
+    border-radius: 999px;
+    padding-inline: .7rem;
+}
+
+.hfs-navbar .hfs-icon-btn {
+    border-radius: 999px;
+}
+
+/* 目录统计做成轻量胶囊，和面包屑同层级 */
+.hfs-folder-stats:not(:empty) {
+    padding: .22rem .7rem;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--bs-tertiary-bg) 65%, transparent);
+    border: 1px solid var(--hfs-line);
+}
+
+/* 工具栏按钮：白底细边，主操作保留品牌色 */
+.hfs-toolbar .btn-group {
+    box-shadow: 0 1px 2px rgba(16, 24, 40, .05);
+}
+
+.hfs-toolbar .btn-group .btn {
+    background: var(--bs-body-bg);
+    border-color: var(--hfs-line);
+    color: var(--bs-body-color);
+}
+
+.hfs-toolbar .btn-group .btn:hover {
+    background: var(--bs-tertiary-bg);
+    color: var(--hfs-brand-a);
+}
+
+.hfs-toolbar .btn-group .btn-primary,
+.hfs-toolbar .btn-group .btn-primary:hover {
+    background: var(--hfs-brand-a);
+    border-color: var(--hfs-brand-a);
+    color: #fff;
+}
+
+/* 搜索条：整组一颗胶囊，聚焦时统一描边 */
+.hfs-searchrow .input-group {
+    border-radius: 999px;
+    border: 1px solid var(--hfs-line);
+    background: var(--bs-body-bg);
+    overflow: hidden;
+    transition: border-color .15s ease, box-shadow .15s ease;
+}
+
+.hfs-searchrow .input-group:focus-within {
+    border-color: color-mix(in srgb, var(--hfs-brand-a) 45%, var(--hfs-line));
+    box-shadow: 0 0 0 .2rem color-mix(in srgb, var(--hfs-brand-a) 12%, transparent);
+}
+
+.hfs-searchrow .input-group-text {
+    border: 0;
+    background: transparent;
+    padding-inline: .75rem;
+}
+
+.hfs-searchrow .form-control,
+.hfs-searchrow .form-control:focus {
+    border: 0;
+    background: transparent;
+    box-shadow: none;
+}
+
+.hfs-searchrow .btn {
+    border: 0;
+    border-left: 1px solid var(--hfs-line);
+    border-radius: 0;
+    background: transparent;
+}
+
+.hfs-searchrow .btn-outline-primary {
+    color: var(--hfs-brand-a);
+}
+
+/* 主体：保持内容自上而下排布，分页条在滚动时吸底 */
+.hfs-footnote {
+    padding-top: .75rem;
+}
+
+/* 卡片：更柔和的圆角与顶线 */
+.hfs-card {
+    border-radius: 18px;
+}
+
+.hfs-card::before {
+    height: 2px;
+}
+
+/* 表头：半透明吸顶 + 小号大写标签 */
+.hfs-table thead th {
+    background: color-mix(in srgb, var(--bs-body-bg) 88%, transparent);
+    -webkit-backdrop-filter: blur(8px);
+    backdrop-filter: blur(8px);
+    border-bottom: 1px solid var(--hfs-line);
+    font-size: .72rem;
+    letter-spacing: .06em;
+    padding: .6rem .9rem;
+}
+
+.hfs-table tbody td {
+    padding: .55rem .9rem;
+}
+
+.hfs-table tbody tr {
+    transition: background-color .12s ease;
+}
+
+/* 文件类型图标做底色方块，扫描列表时更容易定位 */
+.hfs-name-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 2rem;
+    height: 2rem;
+    border-radius: .6rem;
+    font-size: 1rem;
+    background: color-mix(in srgb, var(--bs-secondary-color) 9%, transparent);
+}
+
+.hfs-row.is-folder .hfs-name-icon {
+    background: color-mix(in srgb, #f0ad4e 14%, transparent);
+}
+
+[data-bs-theme="dark"] .hfs-row.is-folder .hfs-name-icon {
+    background: rgba(255, 193, 7, .12);
+}
+
+/* 行操作：平时低调，悬停/聚焦时才完整显现 */
+.hfs-actions {
+    opacity: .45;
+    transition: opacity .15s ease;
+}
+
+.hfs-row:hover .hfs-actions,
+.hfs-row:focus-within .hfs-actions {
+    opacity: 1;
+}
+
+@media (hover: none) {
+    .hfs-actions { opacity: 1; }
+}
+
+/* 底栏：浮起的胶囊，滚动时固定在视口底部 */
+.hfs-footer {
+    position: sticky;
+    bottom: .75rem;
+    z-index: 5;
+    margin-top: .4rem;
+    padding: .4rem .8rem;
+    background: color-mix(in srgb, var(--bs-body-bg) 92%, transparent);
+    -webkit-backdrop-filter: saturate(150%) blur(10px);
+    backdrop-filter: saturate(150%) blur(10px);
+    border: 1px solid var(--hfs-line);
+    border-radius: .9rem;
+    box-shadow: 0 14px 34px -26px rgba(16, 24, 40, .55);
+}
+
+.hfs-footer .pagination {
+    --bs-pagination-border-radius: 999px;
+    gap: .15rem;
+}
+
+.hfs-footer .page-link {
+    border-radius: 999px !important;
+    border-color: transparent;
+    color: var(--bs-body-color);
+}
+
+.hfs-footer .page-item.active .page-link {
+    background: var(--hfs-brand-a);
+    border-color: var(--hfs-brand-a);
+}
+
+/* 统一键盘焦点环，鼠标点击不受影响 */
+:where(a, button, input, select, textarea, [tabindex]):focus-visible {
+    outline: 2px solid color-mix(in srgb, var(--hfs-brand-a) 65%, transparent);
+    outline-offset: 2px;
+}
+
+@media (max-width: 767.98px) {
+    /* 窄屏让页面自然滚动：底栏回到文档流，避免遮住最后几行 */
+    .hfs-footer {
+        position: static;
+        bottom: auto;
+        margin-top: .75rem;
+    }
+
+    /* 列表不再内部滚动，交给整页滚动，手机上不会出现"双滚动条" */
+    .hfs-table-wrap {
+        max-height: none;
+        overflow: visible;
+    }
+}
+
+@media (max-width: 575.98px) {
+    /* 手机上一个搜索框占一整行，避免两个输入框互相挤压 */
+    .hfs-searchrow > * {
+        flex: 1 1 100%;
+    }
+
+    /* 只读提示条在窄屏换行：说明文字占满一行，登录按钮靠右落到下一行 */
+    .hfs-readonly-bar {
+        flex-wrap: wrap;
+    }
+
+    .hfs-readonly-bar .btn {
+        margin-left: auto;
+    }
+
+    /* 分页条在窄屏拆成上下两行 */
+    .hfs-footer .ms-auto {
+        margin-left: 0 !important;
+        width: 100%;
+        justify-content: space-between;
+    }
+}
+
+/* 暗色下把分隔线提亮一点，避免整块糊在一起 */
+[data-bs-theme="dark"] {
+    --hfs-line: rgba(255, 255, 255, .1);
+}
+
+/* =============================================================================
+   磨砂玻璃（glassmorphism）视觉层
+   -----------------------------------------------------------------------------
+   目标：把"半透明 + 背景模糊 + 高光描边 + 柔和投影"统一到一张玻璃板语汇上，
+   而不是每个组件各调各的透明度。
+   实现约束（与 CSP style-src 'self' 对齐）：
+   - 只用 CSS，无内联样式、无新依赖；
+   - 模糊只挂在有限的大表面（顶栏、卡片、抽屉、弹窗、浮层），不对每个单元格
+     单独开 backdrop-filter，避免移动端合成压力；
+   - 不支持 backdrop-filter 时退回不透明背景，文字对比度不下降。
+   ============================================================================= */
+
+:root {
+    --hfs-glass: rgba(255, 255, 255, .55);
+    --hfs-glass-strong: rgba(255, 255, 255, .74);
+    --hfs-glass-soft: rgba(255, 255, 255, .38);
+    --hfs-glass-line: rgba(255, 255, 255, .62);
+    --hfs-glass-blur: blur(18px) saturate(165%);
+    --hfs-glass-blur-sm: blur(12px) saturate(150%);
+    --hfs-glass-shadow: 0 10px 38px -18px rgba(15, 23, 42, .3),
+        inset 0 1px 0 rgba(255, 255, 255, .55);
+    --hfs-glass-shadow-sm: 0 6px 22px -14px rgba(15, 23, 42, .28),
+        inset 0 1px 0 rgba(255, 255, 255, .45);
+}
+
+[data-bs-theme="dark"] {
+    --hfs-glass: rgba(17, 24, 39, .52);
+    --hfs-glass-strong: rgba(17, 24, 39, .72);
+    --hfs-glass-soft: rgba(17, 24, 39, .38);
+    --hfs-glass-line: rgba(255, 255, 255, .12);
+    --hfs-glass-shadow: 0 16px 46px -20px rgba(0, 0, 0, .65),
+        inset 0 1px 0 rgba(255, 255, 255, .08);
+    --hfs-glass-shadow-sm: 0 8px 26px -16px rgba(0, 0, 0, .6),
+        inset 0 1px 0 rgba(255, 255, 255, .06);
+}
+
+/* 底色：一层固定的琥珀色雾面，玻璃表面才有东西可"磨"。
+   注意不要给 body 叠加不透明底，否则玻璃后面永远是纯色。 */
+html {
+    background-color: var(--bs-body-bg);
+}
+
+body {
+    background:
+        radial-gradient(58vmax 42vmax at 8% -6%, rgba(37, 99, 235, .38), transparent 62%),
+        radial-gradient(48vmax 40vmax at 96% 0%, rgba(139, 92, 246, .34), transparent 60%),
+        radial-gradient(40vmax 34vmax at 46% 44%, rgba(56, 189, 248, .16), transparent 66%),
+        radial-gradient(52vmax 44vmax at 78% 96%, rgba(14, 165, 233, .30), transparent 62%),
+        radial-gradient(44vmax 38vmax at 12% 88%, rgba(236, 72, 153, .22), transparent 60%),
+        var(--bs-body-bg);
+    background-attachment: fixed;
+}
+
+[data-bs-theme="dark"] body {
+    background:
+        radial-gradient(58vmax 42vmax at 8% -6%, rgba(37, 99, 235, .42), transparent 62%),
+        radial-gradient(48vmax 40vmax at 96% 0%, rgba(124, 58, 237, .38), transparent 60%),
+        radial-gradient(40vmax 34vmax at 46% 44%, rgba(14, 165, 233, .18), transparent 66%),
+        radial-gradient(52vmax 44vmax at 78% 96%, rgba(2, 132, 199, .32), transparent 62%),
+        radial-gradient(44vmax 38vmax at 12% 88%, rgba(190, 24, 93, .24), transparent 60%),
+        var(--bs-body-bg);
+    background-attachment: fixed;
+}
+
+/* ---------------------------------------------------------------- 顶栏 */
+
+.hfs-header {
+    background: var(--hfs-glass-soft);
+    -webkit-backdrop-filter: var(--hfs-glass-blur);
+    backdrop-filter: var(--hfs-glass-blur);
+    border-bottom: 1px solid var(--hfs-glass-line);
+    box-shadow: 0 12px 34px -26px rgba(15, 23, 42, .45);
+}
+
+.hfs-navbar,
+.hfs-toolbar {
+    background: transparent;
+}
+
+.hfs-navbar .hfs-icon-btn,
+.hfs-navbar .btn-light {
+    background: var(--hfs-glass);
+    border: 1px solid var(--hfs-glass-line);
+    -webkit-backdrop-filter: var(--hfs-glass-blur-sm);
+    backdrop-filter: var(--hfs-glass-blur-sm);
+    box-shadow: var(--hfs-glass-shadow-sm);
+}
+
+.hfs-navbar .hfs-icon-btn:hover,
+.hfs-navbar .btn-light:hover {
+    background: var(--hfs-glass-strong);
+    color: var(--hfs-brand-a);
+}
+
+/* ---------------------------------------------------------------- 主体容器 */
+
+.hfs-card {
+    background: var(--hfs-glass);
+    border: 1px solid var(--hfs-glass-line);
+    box-shadow: var(--hfs-glass-shadow);
+    -webkit-backdrop-filter: var(--hfs-glass-blur);
+    backdrop-filter: var(--hfs-glass-blur);
+}
+
+.hfs-table thead th {
+    background: color-mix(in srgb, var(--bs-body-bg) 52%, transparent);
+    -webkit-backdrop-filter: var(--hfs-glass-blur-sm);
+    backdrop-filter: var(--hfs-glass-blur-sm);
+    border-bottom: 1px solid var(--hfs-glass-line);
+}
+
+.hfs-table tbody tr:hover > * {
+    --bs-table-bg-state: color-mix(in srgb, var(--hfs-brand-a) 8%, transparent);
+}
+
+/* 行操作按钮悬停时给一层小玻璃底 */
+.hfs-actions .btn:hover {
+    background: var(--hfs-glass-strong);
+    -webkit-backdrop-filter: var(--hfs-glass-blur-sm);
+    backdrop-filter: var(--hfs-glass-blur-sm);
+}
+
+/* ---------------------------------------------------------------- 工具条 / 搜索 / 提示条 */
+
+.hfs-searchrow .input-group {
+    background: var(--hfs-glass);
+    border: 1px solid var(--hfs-glass-line);
+    -webkit-backdrop-filter: var(--hfs-glass-blur-sm);
+    backdrop-filter: var(--hfs-glass-blur-sm);
+    box-shadow: var(--hfs-glass-shadow-sm);
+}
+
+.hfs-toolbar .btn-group {
+    background: var(--hfs-glass);
+    border-radius: .75rem;
+    padding: 2px;
+    border: 1px solid var(--hfs-glass-line);
+    -webkit-backdrop-filter: var(--hfs-glass-blur-sm);
+    backdrop-filter: var(--hfs-glass-blur-sm);
+    box-shadow: var(--hfs-glass-shadow-sm);
+}
+
+.hfs-toolbar .btn-group .btn {
+    background: transparent;
+    border-color: transparent;
+}
+
+.hfs-toolbar .btn-group .btn:hover {
+    background: var(--hfs-glass-strong);
+    color: var(--hfs-brand-a);
+}
+
+.hfs-toolbar .btn-group .btn-primary,
+.hfs-toolbar .btn-group .btn-primary:hover {
+    background: linear-gradient(135deg, var(--hfs-brand-a), var(--hfs-brand-b));
+    border-color: transparent;
+    color: #fff;
+    box-shadow: 0 6px 16px -10px rgba(37, 99, 235, .9);
+}
+
+.hfs-uploadstrip {
+    background: color-mix(in srgb, var(--hfs-brand-a) 9%, var(--hfs-glass));
+    border: 1px dashed color-mix(in srgb, var(--hfs-brand-a) 40%, transparent);
+    -webkit-backdrop-filter: var(--hfs-glass-blur-sm);
+    backdrop-filter: var(--hfs-glass-blur-sm);
+    box-shadow: var(--hfs-glass-shadow-sm);
+}
+
+.hfs-uploadstrip:hover {
+    background: color-mix(in srgb, var(--hfs-brand-a) 14%, var(--hfs-glass));
+    border-color: var(--hfs-brand-a);
+}
+
+.hfs-readonly-bar,
+.hfs-security-bar {
+    background: var(--hfs-glass-strong);
+    border: 1px solid var(--hfs-glass-line);
+    -webkit-backdrop-filter: var(--hfs-glass-blur-sm);
+    backdrop-filter: var(--hfs-glass-blur-sm);
+    box-shadow: var(--hfs-glass-shadow-sm);
+}
+
+.hfs-breadcrumb .breadcrumb-item a,
+.hfs-breadcrumb .breadcrumb-item.active,
+.hfs-folder-stats:not(:empty) {
+    background: var(--hfs-glass);
+    border: 1px solid var(--hfs-glass-line);
+    -webkit-backdrop-filter: var(--hfs-glass-blur-sm);
+    backdrop-filter: var(--hfs-glass-blur-sm);
+}
+
+.hfs-breadcrumb .breadcrumb-item.active {
+    background: color-mix(in srgb, var(--hfs-brand-a) 16%, var(--hfs-glass));
+}
+
+/* ---------------------------------------------------------------- 底栏 / 抽屉 / 浮层 */
+
+.hfs-footer {
+    background: var(--hfs-glass-strong);
+    border: 1px solid var(--hfs-glass-line);
+    -webkit-backdrop-filter: var(--hfs-glass-blur);
+    backdrop-filter: var(--hfs-glass-blur);
+    box-shadow: 0 16px 38px -26px rgba(15, 23, 42, .55);
+}
+
+.offcanvas {
+    --bs-offcanvas-bg: transparent;
+    background: var(--hfs-glass-strong);
+    border-left: 1px solid var(--hfs-glass-line);
+    -webkit-backdrop-filter: blur(26px) saturate(170%);
+    backdrop-filter: blur(26px) saturate(170%);
+    box-shadow: -18px 0 50px -30px rgba(15, 23, 42, .55);
+}
+
+.hfs-settings-nav {
+    background: var(--hfs-glass);
+    border-bottom: 1px solid var(--hfs-glass-line);
+}
+
+.modal-content {
+    background: var(--hfs-glass-strong);
+    border: 1px solid var(--hfs-glass-line);
+    -webkit-backdrop-filter: blur(24px) saturate(170%);
+    backdrop-filter: blur(24px) saturate(170%);
+    box-shadow: 0 26px 70px -30px rgba(15, 23, 42, .55),
+        inset 0 1px 0 rgba(255, 255, 255, .5);
+}
+
+.modal-backdrop.show {
+    opacity: .38;
+    -webkit-backdrop-filter: blur(5px);
+    backdrop-filter: blur(5px);
+}
+
+.dropdown-menu,
+.toast {
+    background: var(--hfs-glass-strong);
+    border: 1px solid var(--hfs-glass-line);
+    -webkit-backdrop-filter: var(--hfs-glass-blur);
+    backdrop-filter: var(--hfs-glass-blur);
+    box-shadow: 0 18px 46px -22px rgba(15, 23, 42, .5),
+        inset 0 1px 0 rgba(255, 255, 255, .45);
+}
+
+.hfs-setting-card,
+.hfs-user-card {
+    background: var(--hfs-glass);
+    border: 1px solid var(--hfs-glass-line);
+    -webkit-backdrop-filter: var(--hfs-glass-blur-sm);
+    backdrop-filter: var(--hfs-glass-blur-sm);
+    box-shadow: var(--hfs-glass-shadow-sm);
+}
+
+.hfs-dropzone-inner,
+.hfs-redirect-card {
+    background: var(--hfs-glass-strong);
+    border: 1px solid var(--hfs-glass-line);
+    -webkit-backdrop-filter: blur(22px) saturate(160%);
+    backdrop-filter: blur(22px) saturate(160%);
+}
+
+/* 输入控件：半透明底 + 玻璃描边；保留 Bootstrap 的 select 箭头 */
+.form-control,
+.form-select,
+.input-group-text {
+    background-color: var(--hfs-glass);
+    border-color: var(--hfs-glass-line);
+}
+
+.form-control:focus,
+.form-select:focus {
+    background-color: var(--hfs-glass-strong);
+    border-color: color-mix(in srgb, var(--hfs-brand-a) 55%, var(--hfs-glass-line));
+    box-shadow: 0 0 0 .2rem color-mix(in srgb, var(--hfs-brand-a) 16%, transparent);
+}
+
+.input-group-text {
+    color: var(--bs-secondary-color);
+}
+
+/* 移动端卡片列表也走同一张玻璃板 */
+@media (max-width: 767.98px) {
+    .hfs-table tbody tr {
+        background: var(--hfs-glass);
+        border: 1px solid var(--hfs-glass-line);
+        -webkit-backdrop-filter: var(--hfs-glass-blur-sm);
+        backdrop-filter: var(--hfs-glass-blur-sm);
+        box-shadow: var(--hfs-glass-shadow-sm);
+    }
+}
+
+/* 玻璃高光：左上柔光模拟反射，比单纯调透明度更像"一块玻璃" */
+.hfs-card,
+.offcanvas,
+.modal-content,
+.hfs-setting-card,
+.hfs-user-card,
+.dropdown-menu,
+.toast,
+.hfs-footer {
+    background-image: linear-gradient(135deg,
+        rgba(255, 255, 255, .22) 0%,
+        rgba(255, 255, 255, 0) 46%);
+}
+
+[data-bs-theme="dark"] .hfs-card,
+[data-bs-theme="dark"] .offcanvas,
+[data-bs-theme="dark"] .modal-content,
+[data-bs-theme="dark"] .hfs-setting-card,
+[data-bs-theme="dark"] .hfs-user-card,
+[data-bs-theme="dark"] .dropdown-menu,
+[data-bs-theme="dark"] .toast,
+[data-bs-theme="dark"] .hfs-footer {
+    background-image: linear-gradient(135deg,
+        rgba(255, 255, 255, .07) 0%,
+        rgba(255, 255, 255, 0) 46%);
+}
+
+/* 不支持 backdrop-filter（老浏览器 / 关闭了合成）时退回实底，优先保证可读性 */
+@supports not ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px))) {
+    .hfs-header,
+    .hfs-navbar .hfs-icon-btn,
+    .hfs-navbar .btn-light,
+    .hfs-card,
+    .hfs-table thead th,
+    .hfs-searchrow .input-group,
+    .hfs-toolbar .btn-group,
+    .hfs-uploadstrip,
+    .hfs-readonly-bar,
+    .hfs-security-bar,
+    .hfs-breadcrumb .breadcrumb-item a,
+    .hfs-breadcrumb .breadcrumb-item.active,
+    .hfs-folder-stats:not(:empty),
+    .hfs-footer,
+    .offcanvas,
+    .modal-content,
+    .dropdown-menu,
+    .toast,
+    .hfs-setting-card,
+    .hfs-user-card,
+    .hfs-dropzone-inner,
+    .hfs-redirect-card {
+        background: var(--bs-body-bg);
+    }
+}
+
+/* 系统要求降低透明度时同样退回实底 */
+@media (prefers-reduced-transparency: reduce) {
+    .hfs-header,
+    .hfs-card,
+    .hfs-footer,
+    .offcanvas,
+    .modal-content,
+    .dropdown-menu,
+    .toast,
+    .hfs-setting-card,
+    .hfs-user-card {
+        background: var(--bs-body-bg);
+        -webkit-backdrop-filter: none;
+        backdrop-filter: none;
+    }
+}
+
+
+

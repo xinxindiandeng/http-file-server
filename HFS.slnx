@@ -1,0 +1,12 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/HFS.Bootstrapper/HFS.Bootstrapper.csproj" />
+    <Project Path="src/HFS.Core/HFS.Core.csproj" />
+    <Project Path="src/HFS.Desktop/HFS.Desktop.csproj" />
+    <Project Path="src/HFS.Plugins.Abstractions/HFS.Plugins.Abstractions.csproj" />
+    <Project Path="src/HFS.Server/HFS.Server.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/HFS.Checks/HFS.Checks.csproj" />
+  </Folder>
+</Solution>

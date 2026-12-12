@@ -1,0 +1,25 @@
+# 统一换行：仓库里一律 LF，检出时按平台自动转换（Windows 上 .cs 仍是 CRLF）
+* text=auto eol=lf
+
+*.cs            text diff=csharp
+*.axaml         text
+*.xaml          text
+*.csproj        text
+*.slnx          text
+*.props         text
+*.json          text
+*.config        text
+*.md            text diff=markdown
+*.sh            text eol=lf
+*.ps1           text eol=crlf
+*.yml           text eol=lf
+
+# 二进制：不要做任何行尾/合并处理
+*.png           binary
+*.ico           binary
+*.pfx           binary
+*.dll           binary
+*.exe           binary
+
+# 文档不计入语言统计，避免中文报告把仓库"算成"一个文档项目
+docs/**         linguist-documentation

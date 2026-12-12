@@ -1,0 +1,164 @@
+# HFS · HTTP 文件服务器
+
+一个用 .NET 10 写的文件服务器：**控制台服务 + 桌面客户端 + 浏览器界面**，把本地目录直接变成可浏览、可上传、可打包下载的网站。
+
+> 独立实现。参考了 [rejetto/hfs](https://github.com/rejetto/hfs) 的功能面（26 项能力），但代码全部重写，
+> 不包含上游任何源码。与本项目的设计取舍、已知差距见 [docs/审计与改造报告.md](docs/审计与改造报告.md)。
+
+![.NET](https://img.shields.io/badge/.NET-10.0-512BD4?logo=dotnet&logoColor=white)
+![Avalonia](https://img.shields.io/badge/Avalonia-11.3-8B44AC)
+![Platform](https://img.shields.io/badge/platform-Windows-0078D6)
+![License](https://img.shields.io/badge/license-MIT-green)
+
+---
+
+## 功能
+
+| 分区 | 能力 |
+| --- | --- |
+| **文件服务** | 目录浏览（服务端分页/排序/过滤）、递归搜索、断点续传下载（`Range` / `ETag` / `304`）、分片上传与跨进程续传、同内容秒传、文件夹流式打包 ZIP、改名 / 移动 / 删除、图片音视频 PDF 页内预览、`descript.ion` 注释 |
+| **组织与权限** | 多账号；按路径的读写删权限（最长前缀匹配）；把任意磁盘目录挂到共享根下（虚拟目录）；按 Host 分流的虚拟主机；匿名只读开关 |
+| **传输控制** | 下载并发池：全局上限 + 每用户上限 + 有界队列 + 排队超时（超限返回 `503` + `Retry-After`，**不断连**）；上传/下载双向限速；所有限额可在运行中热更新 |
+| **安全** | PBKDF2 口令哈希、改口令即吊销全部令牌、登录失败锁定 + 接口限流、路径穿越防护、HTML/SVG/JS 默认强制下载、HTTPS（自签或自带 PFX）、地理防火墙、操作审计、可信反向代理 |
+| **桌面客户端** | 侧栏五页（概览 / 文件 / 传输 / 日志 / 设置）、文件树与下载清单、拖拽上传、按身份预览可见范围、托盘常驻与"关闭到托盘"、后台运行 |
+| **运维** | Web 设置抽屉与桌面设置页（网络、传输、安全、账号、持久化）、实时传输监控、运行日志、插件宿主（投放 dll 即加载）、DDNS 自动更新、Web 端多语言 |
+
+## 界面
+
+桌面客户端（Avalonia，截图是真跑起来截的，不是设计稿）：
+
+| 概览 | 文件 |
+| --- | --- |
+| ![概览](docs/images/desktop-overview.png) | ![文件](docs/images/desktop-files.png) |
+
+![设置](docs/images/desktop-settings.png)
+
+浏览器端是 Bootstrap 5 的响应式界面，移动端会把表格折成卡片；管理入口在顶栏的「设置」抽屉。
+
+## 项目结构
+
+| 项目 | 职责 |
+| --- | --- |
+| `src/HFS.Core` | 虚拟路径 → 物理路径、文件系统操作、上传会话、下载调度器、限速流。零第三方依赖，不知道 HTTP 的存在 |
+| `src/HFS.Bootstrapper` | ASP.NET Core 宿主：控制器、认证授权、设置持久化、审计、插件装配、`wwwroot` 前端 |
+| `src/HFS.Server` | 控制台入口：解析配置、启动宿主、打印摘要、退出码 |
+| `src/HFS.Desktop` | Avalonia 桌面客户端，进程内直接托管同一个宿主 |
+| `src/HFS.Plugins.Abstractions` | 插件契约（只依赖 `IServiceCollection` / `IApplicationBuilder`） |
+| `tests/HFS.Checks` | 零依赖断言程序，119 条断言覆盖文件名、权限、条件请求、上传会话、下载队列、秒传、虚拟主机、路径规范化等 |
+
+```
+HFS.slnx
+src/  ── Core / Bootstrapper / Server / Desktop / Plugins.Abstractions
+tests/HFS.Checks
+docs/ ── 审计与改造报告、上游 HFS 3 架构参考
+tools/ ── 条件请求自检脚本（PowerShell）
+```
+
+## 快速开始
+
+需要 [.NET 10 SDK](https://dotnet.microsoft.com/download)。仓库不含任何构建产物与运行数据。
+
+```bash
+git clone https://github.com/xinxindiandeng/http-file-server.git
+cd http-file-server
+dotnet build HFS.slnx
+```
+
+**方式一：控制台服务**
+
+```bash
+dotnet run --project src/HFS.Server
+```
+
+启动后会打印数据目录、共享目录、监听地址与账号摘要。浏览器打开 <http://127.0.0.1:8080>，
+默认管理员 `admin` / `admin` —— **先改口令**（顶栏「设置 → 安全」或桌面端设置页）。
+
+**方式二：桌面客户端**
+
+```bash
+dotnet run --project src/HFS.Desktop
+```
+
+桌面端自带服务，不需要另外起 `HFS.Server`；关闭窗口默认收进托盘，服务继续运行。
+
+**发布**
+
+```bash
+# 服务端（框架依赖，约 3 MB）
+dotnet publish src/HFS.Server -c Release -o dist/server
+
+# 桌面端（Windows x64 单目录）
+dotnet publish src/HFS.Desktop -c Release -r win-x64 -o dist/desktop
+```
+
+## 配置
+
+配置有三层，后者覆盖前者：**内置默认值 → `appsettings.json` → 环境变量**。
+环境变量用 `HFS_Hfs__` 前缀，双下划线表示层级，例如：
+
+```bash
+HFS_Hfs__Port=9000
+HFS_Hfs__BindAddress=127.0.0.1
+HFS_Hfs__MaxConcurrentDownloads=16
+```
+
+常用项（完整清单见 `src/HFS.Bootstrapper/appsettings.json`）：
+
+| 键 | 默认 | 说明 |
+| --- | --- | --- |
+| `RootPath` | `./root_share` | 共享根目录 |
+| `Port` / `BindAddress` | `8080` / `*` | 监听端口与地址。地址只认 IP 或 `*`，**填域名会启动失败** |
+| `PublicHost` | 空 | 对外访问域名，只影响生成出的链接，不改变监听 |
+| `AdminUser` | `admin` / `admin` | 首次启动的管理员，务必修改 |
+| `VirtualFolders` | 空 | 虚拟目录：`[{"Name":"docs","Path":"D:/docs"}]` |
+| `HttpsEnabled` / `HttpsPort` | `false` / `8443` | HTTPS 与端口 |
+| `CertificatePath` | 空 | PFX 路径；留空则自动生成自签证书 |
+| `MaxConcurrentDownloads` | `8` | 全局同时下载数 |
+| `MaxDownloadsPerUser` | `3` | 每用户同时下载数 |
+| `MaxQueuedDownloads` | `64` | 队列长度，满了直接 503 |
+| `DownloadQueueTimeoutSeconds` | `30` | 排队超时，超时返回 503 + `Retry-After` |
+| `MaxDownloadSpeed` / `MaxUploadSpeed` | `0` | 限速（字节/秒），`0` 为不限 |
+| `RateLimitPerMinute` | `600` | 每 IP 每分钟请求上限，`0` 关闭 |
+| `TrustedProxies` | 空 | 可信反代地址（IP/CIDR），只有列在这里才采信 `X-Forwarded-For` |
+
+运行期数据（配置快照、JWT 密钥、证书、日志、上传临时文件）统一放在**数据目录**：
+默认是程序目录下的 `data/`，用 `HFS_DATA_DIR` 可以指到别处。程序目录只读时会自动退到
+`%LOCALAPPDATA%\HFS`。
+
+`BindAddress` 支持 `*`（所有 IPv4 接口）、`::`（双栈）、`0.0.0.0`、`127.0.0.1`、`::1`、`localhost`，
+也可以填具体网卡 IP。**不能填域名**：绑定发生在 socket 层，域名属于对外展示，请用 `PublicHost`。
+
+## HTTP API
+
+除登录外都需要 `Authorization: Bearer <token>`（`POST /api/auth/login` 获取）。
+
+| 资源 | 端点 |
+| --- | --- |
+| 认证 | `POST /api/auth/login`、`GET /api/auth/me` |
+| 文件 | `GET /api/filesystem/folder`、`GET /api/filesystem/download`、`GET /api/filesystem/search`、`GET /api/filesystem/zip` |
+| 写操作 | `POST /api/filesystem/mkdir`、`POST /api/filesystem/rename`、`POST /api/filesystem/move`、`POST /api/filesystem/upload`、`DELETE /api/filesystem` |
+| 分片上传 | `POST /api/upload/init`、`PUT /api/upload/{id}`、`POST /api/upload/{id}/complete`、`DELETE /api/upload/{id}`、`GET /api/upload/jobs` |
+| 设置 | `GET|PUT /api/settings`、`PUT /api/settings/users`、`POST /api/settings/password`、`POST /api/settings/certificate`、`GET /api/settings/audit` |
+| 系统 | `GET /api/system/addresses`、`GET /api/system/plugins`、`GET /api/config` |
+| 传输 | `GET /api/transfers`、`GET /api/transfers/uploads`、`GET /api/transfers/stats`、`DELETE /api/transfers/{id}` |
+
+下载限流时返回 `503`，带 `Retry-After`，响应体里有 `reason`：
+`too-many-transfers`（配额或队列已满，立刻重试没意义）与 `queue-timeout`（排了太久，可以重试）。
+
+## 测试
+
+```bash
+dotnet run --project tests/HFS.Checks      # 119 条断言，失败即退出码 1
+pwsh -File tools/check-conditional-get.ps1 # 条件请求与 Range 的端到端自检
+```
+
+`.github/workflows/build.yml` 在每次 push / PR 上编译并跑自检。
+
+开发期还维护了一套 Python 端到端探针（并发池、绑定矩阵、浏览器交互、大文件、多开压测），
+它们依赖固定端口与本机 Chrome，属于本地验收工具，未纳入本仓库；结论与命令记录在
+[docs/审计与改造报告.md](docs/审计与改造报告.md)。
+
+## 许可
+
+[MIT](LICENSE)。`demo/` 下若存在上游 rejetto/hfs 源码，仅为本地对照阅读，不参与构建，
+也不在本仓库的许可范围内。

@@ -1,0 +1,56 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:HFS.Desktop.ViewModels"
+             x:Class="HFS.Desktop.Views.LogsView"
+             x:DataType="vm:LogsViewModel">
+
+    <Grid RowDefinitions="Auto,*" RowSpacing="10">
+
+        <Border Classes="card" Padding="14,10">
+            <Grid ColumnDefinitions="*,Auto">
+                <StackPanel Spacing="2">
+                    <TextBlock Text="操作审计" Classes="section" Margin="0" />
+                    <TextBlock Text="{Binding AuditStatus}" Classes="faint" />
+                </StackPanel>
+                <Button Grid.Column="1" Classes="action" Content="刷新"
+                        Command="{Binding RefreshAuditCommand}" />
+            </Grid>
+        </Border>
+
+        <Border Grid.Row="1" Classes="card" Padding="14,10">
+            <Grid RowDefinitions="Auto,*">
+                <Grid ColumnDefinitions="112,90,90,110,*" Margin="0,0,0,6">
+                    <TextBlock Text="时间" Classes="label" />
+                    <TextBlock Grid.Column="1" Text="动作" Classes="label" />
+                    <TextBlock Grid.Column="2" Text="用户" Classes="label" />
+                    <TextBlock Grid.Column="3" Text="来源 IP" Classes="label" />
+                    <TextBlock Grid.Column="4" Text="对象 / 结果" Classes="label" />
+                </Grid>
+
+                <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+                    <ItemsControl ItemsSource="{Binding AuditRows}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="vm:AuditRow">
+                                <Grid ColumnDefinitions="112,90,90,110,*" Margin="0,4">
+                                    <TextBlock Text="{Binding TimeText}" FontSize="11.5"
+                                               Foreground="{StaticResource TextMuted}" />
+                                    <TextBlock Grid.Column="1" Text="{Binding ActionText}" FontSize="11.5" />
+                                    <TextBlock Grid.Column="2" Text="{Binding User}" FontSize="11.5"
+                                               Foreground="{StaticResource TextMuted}" />
+                                    <TextBlock Grid.Column="3" Text="{Binding Ip}" Classes="faint" />
+                                    <TextBlock Grid.Column="4" Text="{Binding Summary}" FontSize="11.5"
+                                               TextTrimming="CharacterEllipsis"
+                                               Foreground="{StaticResource TextMain}" />
+                                </Grid>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </ScrollViewer>
+
+                <TextBlock Grid.Row="1" Text="暂无审计记录。" Classes="muted"
+                           HorizontalAlignment="Center" VerticalAlignment="Center"
+                           IsVisible="{Binding !HasAuditRows}" />
+            </Grid>
+        </Border>
+    </Grid>
+</UserControl>

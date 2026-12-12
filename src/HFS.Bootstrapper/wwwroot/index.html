@@ -1,0 +1,871 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-bs-theme="auto">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="color-scheme" content="light dark">
+    <meta name="theme-color" content="#2563eb">
+    <meta name="description" content="HFS —— 浏览器里的 HTTP 文件服务器">
+    <title>HFS · 文件共享</title>
+
+    <!--
+      依赖全部本地化：文件服务器最常见的部署环境是内网 / 离线机器，
+      走 CDN 会让界面在无外网时直接裸奔（无样式、图标全空）。
+    -->
+    <link rel="stylesheet" href="lib/bootstrap/bootstrap.min.css">
+    <link rel="stylesheet" href="lib/bootstrap-icons/bootstrap-icons.min.css">
+    <link rel="stylesheet" href="css/style.css">
+    <!-- 主题覆盖：把 theme.css 放到 <数据目录>/custom/ 下即可，升级不会覆盖；文件不存在时这里只是 404 -->
+    <link rel="stylesheet" href="/custom/theme.css">
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='13' font-size='13'>📁</text></svg>">
+</head>
+<body>
+
+<!-- ============================ 顶栏 ============================ -->
+<header class="hfs-header">
+    <nav class="navbar navbar-expand hfs-navbar" aria-label="主导航">
+        <div class="container-fluid hfs-container gap-2">
+            <a class="navbar-brand d-flex align-items-center gap-2 text-truncate" href="#" id="brandLink">
+                <span class="hfs-logo"><i class="bi bi-hdd-network-fill"></i></span>
+                <span class="fw-semibold">HFS</span>
+                <span class="badge hfs-ver text-bg-light" id="versionBadge" hidden></span>
+            </a>
+
+            <div class="d-flex align-items-center gap-1 gap-sm-2 ms-auto">
+                <button class="btn btn-sm btn-outline-light hfs-icon-btn admin-only" id="settingsBtn"
+                        type="button" title="服务器设置" aria-label="服务器设置" hidden>
+                    <i class="bi bi-sliders2"></i>
+                </button>
+                <!-- 语言切换：按钮上显示当前语言，点击切到另一种；选择记在 localStorage -->
+                <button class="btn btn-sm btn-outline-light hfs-icon-btn" id="langBtn"
+                        type="button" title="Switch language" aria-label="Switch language"
+                        data-i18n-ignore>中</button>
+                <button class="btn btn-sm btn-outline-light hfs-icon-btn" id="themeBtn"
+                        type="button" title="切换深浅色" aria-label="切换深浅色">
+                    <i class="bi bi-moon-stars" id="themeIcon"></i>
+                </button>
+                <button class="btn btn-sm btn-outline-light hfs-icon-btn d-md-none" id="mobileSearchBtn"
+                        type="button" title="搜索" aria-label="搜索">
+                    <i class="bi bi-search"></i>
+                </button>
+                <div class="dropdown">
+                    <button class="btn btn-sm btn-light dropdown-toggle d-flex align-items-center gap-1"
+                            id="accountBtn" type="button" data-bs-toggle="dropdown" aria-expanded="false">
+                        <i class="bi bi-person-circle"></i>
+                        <span class="d-none d-sm-inline" id="accountLabel">登录</span>
+                    </button>
+                    <ul class="dropdown-menu dropdown-menu-end shadow" id="accountMenu">
+                        <li><span class="dropdown-item-text small text-body-secondary" id="accountHint">只读浏览</span></li>
+                        <li><hr class="dropdown-divider"></li>
+                        <li><button class="dropdown-item" type="button" id="loginMenuItem">
+                            <i class="bi bi-box-arrow-in-right me-2"></i>登录以获得写权限</button></li>
+                        <li><button class="dropdown-item d-none text-danger" type="button" id="logoutMenuItem">
+                            <i class="bi bi-box-arrow-right me-2"></i>退出登录</button></li>
+                    </ul>
+                </div>
+            </div>
+        </div>
+    </nav>
+
+    <!-- 路径 + 操作 -->
+    <div class="hfs-toolbar">
+        <div class="container-fluid hfs-container">
+            <div class="d-flex align-items-center gap-2 flex-wrap">
+                <nav class="hfs-breadcrumb flex-grow-1" aria-label="路径">
+                    <ol class="breadcrumb mb-0 flex-nowrap" id="breadcrumb"></ol>
+                </nav>
+                <!-- 当前目录统计：文件 / 文件夹 / 合计大小，由 app.js 填充 -->
+                <span class="hfs-folder-stats" id="folderStats"></span>
+                <div class="btn-group btn-group-sm" role="group" aria-label="操作">
+                    <button class="btn btn-outline-secondary" id="refreshBtn" type="button" title="刷新 (F5)">
+                        <i class="bi bi-arrow-clockwise"></i><span class="d-none d-lg-inline ms-1">刷新</span>
+                    </button>
+                    <button class="btn btn-outline-secondary session-only" id="transferBtn" type="button" title="传输监控" hidden>
+                        <i class="bi bi-speedometer2"></i><span class="d-none d-lg-inline ms-1">传输</span>
+                    </button>
+                    <button class="btn btn-outline-secondary" id="zipBtn" type="button" title="把当前目录打包成 ZIP 下载">
+                        <i class="bi bi-file-earmark-zip"></i><span class="d-none d-lg-inline ms-1">打包</span>
+                    </button>
+                    <button class="btn btn-outline-secondary auth-only" id="mkdirBtn" type="button" title="新建文件夹">
+                        <i class="bi bi-folder-plus"></i><span class="d-none d-lg-inline ms-1">新建</span>
+                    </button>
+                    <button class="btn btn-primary auth-only" id="uploadBtn" type="button" title="上传文件">
+                        <i class="bi bi-cloud-arrow-up"></i><span class="d-none d-lg-inline ms-1">上传</span>
+                    </button>
+                    <button class="btn btn-primary dropdown-toggle dropdown-toggle-split auth-only" id="uploadMenuBtn"
+                            type="button" data-bs-toggle="dropdown" aria-expanded="false">
+                        <span class="visually-hidden">更多上传方式</span>
+                    </button>
+                    <ul class="dropdown-menu dropdown-menu-end shadow">
+                        <li><button class="dropdown-item" type="button" id="pickFilesItem">
+                            <i class="bi bi-files me-2"></i>选择文件…</button></li>
+                        <li><button class="dropdown-item" type="button" id="pickFolderItem">
+                            <i class="bi bi-folder2-open me-2"></i>选择文件夹…</button></li>
+                    </ul>
+                </div>
+            </div>
+        </div>
+    </div>
+</header>
+
+<!-- ============================ 主体 ============================ -->
+<main class="container-fluid hfs-main hfs-container">
+
+    <!-- 只读提示条：未登录时明确说明"为什么按钮点不了" -->
+    <div class="alert alert-info d-flex align-items-start gap-2 py-2 px-3 small hfs-readonly-bar" id="readonlyBar" hidden>
+        <i class="bi bi-info-circle-fill mt-1"></i>
+        <div class="flex-grow-1">
+            <span id="readonlyText">当前为只读浏览模式。登录后可上传、新建、重命名与删除。</span>
+        </div>
+        <button class="btn btn-sm btn-link p-0 text-decoration-none" type="button" id="readonlyLogin">立即登录</button>
+    </div>
+
+    <!-- 安全风险提示：只有管理员看得到，且只在确实存在风险时出现 -->
+    <div class="alert alert-warning d-flex align-items-start gap-2 py-2 px-3 small hfs-security-bar"
+         id="securityBar" hidden>
+        <i class="bi bi-shield-exclamation mt-1"></i>
+        <div class="flex-grow-1">
+            <strong>安全风险</strong>
+            <ul class="mb-0 ps-3" id="securityList"></ul>
+        </div>
+        <div class="d-flex align-items-center gap-2">
+            <button class="btn btn-sm btn-warning text-nowrap" type="button" id="securityOpen">去处理</button>
+            <button class="btn-close" type="button" id="securityDismiss" aria-label="本次不再提示"></button>
+        </div>
+    </div>
+
+    <!-- 上传提示条：登录后才出现，与 HFS 一致地把"拖进来就能传"直接写在列表上方 -->
+    <div class="hfs-uploadstrip auth-only" id="uploadStrip" role="button" tabindex="0"
+         title="选择文件上传">
+        <i class="bi bi-cloud-arrow-up"></i>
+        <span>拖放文件到当前目录，或点击选择文件上传</span>
+        <span class="hfs-uploadstrip-hint">支持多选 / 文件夹</span>
+    </div>
+
+    <!-- 搜索条 -->
+    <div class="hfs-searchrow" id="searchRow">
+        <div class="input-group input-group-sm flex-grow-1">
+            <span class="input-group-text bg-body"><i class="bi bi-funnel"></i></span>
+            <input type="search" class="form-control" id="filterInput" autocomplete="off"
+                   placeholder="在当前目录中筛选…" aria-label="在当前目录中筛选">
+            <button class="btn btn-outline-secondary" type="button" id="filterClear" title="清除筛选" aria-label="清除筛选">
+                <i class="bi bi-x-lg"></i>
+            </button>
+        </div>
+        <form class="input-group input-group-sm flex-grow-1" id="searchForm" role="search">
+            <span class="input-group-text bg-body"><i class="bi bi-search"></i></span>
+            <input type="search" class="form-control" id="searchInput" autocomplete="off"
+                   placeholder="全盘递归搜索…" aria-label="全盘递归搜索">
+            <button class="btn btn-outline-primary" type="submit">搜索</button>
+        </form>
+    </div>
+
+    <!-- 搜索态横幅 -->
+    <div class="alert alert-secondary d-flex align-items-center gap-2 py-2 px-3 small" id="searchBanner" hidden>
+        <i class="bi bi-search"></i>
+        <div class="flex-grow-1 text-truncate">
+            搜索结果：<strong id="searchBannerText"></strong>
+            <span class="text-body-secondary" id="searchBannerCount"></span>
+        </div>
+        <button class="btn btn-sm btn-outline-secondary" type="button" id="searchExit">
+            <i class="bi bi-x-lg me-1"></i>返回目录
+        </button>
+    </div>
+
+    <!-- 列表 -->
+    <section class="card hfs-card shadow-sm" aria-label="文件列表">
+        <div class="table-responsive hfs-table-wrap">
+            <table class="table table-hover align-middle mb-0 hfs-table" id="fileTable">
+                <thead>
+                <tr>
+                    <th scope="col" class="hfs-th-sort" data-sort="name" aria-sort="ascending">
+                        名称 <i class="bi bi-arrow-down-up hfs-sort-icon"></i>
+                    </th>
+                    <th scope="col" class="hfs-th-sort text-end hfs-col-size" data-sort="size">
+                        大小 <i class="bi bi-arrow-down-up hfs-sort-icon"></i>
+                    </th>
+                    <th scope="col" class="hfs-th-sort hfs-col-date" data-sort="modified">
+                        修改时间 <i class="bi bi-arrow-down-up hfs-sort-icon"></i>
+                    </th>
+                    <th scope="col" class="text-end hfs-col-actions">操作</th>
+                </tr>
+                </thead>
+                <tbody id="fileListBody"></tbody>
+            </table>
+        </div>
+    </section>
+
+    <!-- 说明行放在分页条之前，让分页条始终沉在视口底部 -->
+    <p class="hfs-footnote text-center text-body-secondary small mt-3 mb-0">
+        <i class="bi bi-shield-lock me-1"></i>浏览与下载匿名开放，写入操作需登录
+    </p>
+
+    <!-- 分页条独立于卡片，像 HFS 一样固定在视口底部 -->
+    <div class="hfs-footer d-flex flex-wrap align-items-center gap-2" id="listFooter" hidden>
+        <div class="small text-body-secondary" id="pageInfo"></div>
+        <div class="ms-auto d-flex align-items-center gap-2">
+            <select class="form-select form-select-sm w-auto" id="pageSizeSelect" aria-label="每页条数">
+                <option value="50">50 / 页</option>
+                <option value="100">100 / 页</option>
+                <option value="200" selected>200 / 页</option>
+                <option value="500">500 / 页</option>
+            </select>
+            <nav aria-label="分页">
+                <ul class="pagination pagination-sm mb-0" id="pager"></ul>
+            </nav>
+        </div>
+    </div>
+</main>
+
+<!-- ============================ 拖拽遮罩 ============================ -->
+<div class="hfs-dropzone" id="dropzone" hidden>
+    <div class="hfs-dropzone-inner">
+        <i class="bi bi-cloud-arrow-up-fill"></i>
+        <div class="fs-5 fw-semibold mt-2">松开即可上传</div>
+        <div class="small text-body-secondary" id="dropzoneTarget"></div>
+    </div>
+</div>
+
+<!-- ============================ 上传队列 ============================ -->
+<div class="offcanvas offcanvas-end hfs-drawer" tabindex="-1" id="uploadDrawer" aria-labelledby="uploadDrawerTitle">
+    <div class="offcanvas-header border-bottom">
+        <h5 class="offcanvas-title d-flex align-items-center gap-2" id="uploadDrawerTitle">
+            <i class="bi bi-cloud-arrow-up"></i>上传队列
+        </h5>
+        <button type="button" class="btn-close" data-bs-dismiss="offcanvas" aria-label="关闭"></button>
+    </div>
+    <div class="offcanvas-body p-0">
+        <div class="hfs-upload-summary px-3 py-2 small border-bottom" id="uploadSummary">等待文件…</div>
+        <ul class="list-group list-group-flush" id="uploadList"></ul>
+    </div>
+    <div class="offcanvas-footer border-top p-2 d-flex gap-2">
+        <button class="btn btn-sm btn-outline-secondary flex-grow-1" type="button" id="uploadClearBtn">清空已完成</button>
+        <button class="btn btn-sm btn-outline-danger flex-grow-1" type="button" id="uploadCancelBtn">取消进行中</button>
+    </div>
+</div>
+
+<!-- ============================ 设置抽屉 ============================ -->
+<div class="offcanvas offcanvas-end hfs-settings" tabindex="-1" id="settingsDrawer"
+     aria-labelledby="settingsDrawerTitle">
+    <div class="offcanvas-header border-bottom">
+        <h5 class="offcanvas-title d-flex align-items-center gap-2" id="settingsDrawerTitle">
+            <i class="bi bi-sliders2"></i>服务器设置
+            <span class="badge text-bg-secondary fw-normal" id="settingsVersion"></span>
+        </h5>
+        <button type="button" class="btn-close" data-bs-dismiss="offcanvas" aria-label="关闭"></button>
+    </div>
+
+    <div class="hfs-settings-nav">
+        <ul class="nav nav-pills nav-fill gap-1" role="tablist">
+            <li class="nav-item" role="presentation">
+                <button class="nav-link active" type="button" data-settings-tab="overview" role="tab">
+                    <i class="bi bi-info-circle"></i><span>概览</span>
+                </button>
+            </li>
+            <li class="nav-item" role="presentation">
+                <button class="nav-link" type="button" data-settings-tab="server" role="tab">
+                    <i class="bi bi-hdd-network"></i><span>服务</span>
+                </button>
+            </li>
+            <li class="nav-item" role="presentation">
+                <button class="nav-link" type="button" data-settings-tab="security" role="tab">
+                    <i class="bi bi-shield-lock"></i><span>安全</span>
+                </button>
+            </li>
+            <li class="nav-item" role="presentation">
+                <button class="nav-link" type="button" data-settings-tab="users" role="tab">
+                    <i class="bi bi-people"></i><span>账号</span>
+                </button>
+            </li>
+        </ul>
+    </div>
+
+    <div class="offcanvas-body hfs-settings-body" id="settingsBody">
+
+        <!-- ------------------------------------------------ 概览 -->
+        <section class="hfs-pane" data-settings-pane="overview">
+            <div class="hfs-note" id="pendingRestartBox" hidden>
+                <i class="bi bi-arrow-repeat"></i>
+                <div>
+                    <strong>有改动需要重启才生效</strong>
+                    <div class="small" id="pendingRestartList"></div>
+                </div>
+            </div>
+
+            <div class="hfs-setting-card">
+                <h6 class="hfs-card-title"><i class="bi bi-broadcast"></i>运行状态</h6>
+                <dl class="hfs-kv">
+                    <dt>监听地址</dt><dd id="ovUrls">—</dd>
+                    <dt>HTTPS</dt><dd id="ovHttps">—</dd>
+                    <dt>共享目录</dt><dd id="ovRoot" class="hfs-mono">—</dd>
+                    <dt>设置文件</dt><dd id="ovSettings" class="hfs-mono">—</dd>
+                    <dt>审计目录</dt><dd id="ovAudit" class="hfs-mono">—</dd>
+                    <dt>版本</dt><dd id="ovVersion">—</dd>
+                </dl>
+            </div>
+
+            <div class="hfs-setting-card">
+                <h6 class="hfs-card-title"><i class="bi bi-file-earmark-lock2"></i>证书</h6>
+                <dl class="hfs-kv">
+                    <dt>主题</dt><dd id="ovCertSubject">未启用</dd>
+                    <dt>颁发者</dt><dd id="ovCertIssuer">—</dd>
+                    <dt>有效期至</dt><dd id="ovCertExpiry">—</dd>
+                    <dt>指纹</dt><dd id="ovCertThumb" class="hfs-mono">—</dd>
+                </dl>
+                <p class="small text-body-secondary mb-0" id="ovCertHint" hidden>
+                    当前是自签名证书：链路已加密，但浏览器仍会提示"不受信任"。要消除提示，请上传正式证书。
+                </p>
+            </div>
+        </section>
+
+        <!-- ------------------------------------------------ 服务 -->
+        <section class="hfs-pane" data-settings-pane="server" hidden>
+            <div class="hfs-setting-card">
+                <h6 class="hfs-card-title"><i class="bi bi-globe2"></i>网络</h6>
+
+                <div class="row g-2">
+                    <div class="col-7">
+                        <label class="form-label small" for="setBind">监听地址</label>
+                        <input class="form-control form-control-sm hfs-mono" id="setBind"
+                               data-patch="bindAddress" data-kind="text" placeholder="* 或 127.0.0.1"
+                               autocomplete="off">
+                        <div class="form-text">* 表示所有网卡（局域网可访问）；只想本机用请填 127.0.0.1。</div>
+                    </div>
+                    <div class="col-5">
+                        <label class="form-label small" for="setPort">HTTP 端口</label>
+                        <input class="form-control form-control-sm" id="setPort" type="number"
+                               min="1" max="65535" data-patch="port" data-kind="int">
+                    </div>
+                </div>
+
+                <!-- 候选地址下拉：输入框保持可手打（容器里的虚拟网卡常列不全），
+                     下拉只负责把"这台机器上真有的地址"摆出来，省得凭记忆敲 -->
+                <div class="mt-2">
+                    <label class="form-label small" for="setBindPick">从本机地址选择（IPv4 / IPv6 / 所有接口）</label>
+                    <select class="form-select form-select-sm" id="setBindPick">
+                        <option value="">— 手动输入保持不变 —</option>
+                    </select>
+                    <div class="form-text" id="setBindHint">
+                        绑定只认 IP 地址或 *，填域名会在启动时直接报错——域名请填到下面的对外访问域名。
+                    </div>
+                </div>
+
+                <div class="mt-3">
+                    <label class="form-label small" for="setHttpsMode">HTTPS 模式</label>
+                    <select class="form-select form-select-sm" id="setHttpsMode"
+                            data-patch="httpsMode" data-kind="select">
+                        <option value="off">仅 HTTP（默认，内网最省事）</option>
+                        <option value="both">HTTP + HTTPS 同时监听</option>
+                        <option value="https-only">仅 HTTPS（最安全）</option>
+                    </select>
+                </div>
+
+                <div class="row g-2 mt-1">
+                    <div class="col-6">
+                        <label class="form-label small" for="setHttpsPort">HTTPS 端口</label>
+                        <input class="form-control form-control-sm" id="setHttpsPort" type="number"
+                               min="1" max="65535" data-patch="httpsPort" data-kind="int">
+                    </div>
+                    <div class="col-6 d-flex align-items-end">
+                        <div class="form-check form-switch">
+                            <input class="form-check-input" type="checkbox" id="setRedirect"
+                                   data-patch="useHttpsRedirection" data-kind="bool">
+                            <label class="form-check-label small" for="setRedirect">HTTP 自动跳转 HTTPS</label>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="hfs-divider"></div>
+
+                <label class="form-label small" for="setPublicHost">对外访问域名（留空按监听地址）</label>
+                <input class="form-control form-control-sm hfs-mono" id="setPublicHost"
+                       data-patch="publicHost" data-kind="text" placeholder="hfs.example.com" autocomplete="off">
+                <div class="form-text">
+                    只影响对外地址的展示与分享链接，不改变监听；填了它，界面上显示的就不是内网 IP 了。填域名后仍需自己在 DNS / 反代上把它指过来。
+                </div>
+
+                <div class="hfs-divider"></div>
+
+                <label class="form-label small" for="setVirtualHosts">虚拟主机（每行 <code>域名=根目录</code>）</label>
+                <textarea class="form-control form-control-sm font-monospace" id="setVirtualHosts" rows="3"
+                          data-patch="virtualHosts" data-kind="lines"
+                          placeholder="files.example.com=D:\share\files&#10;media.example.com=E:\media"></textarea>
+                <div class="form-text">
+                    按请求 Host 精确匹配切换共享根；未匹配或留空时使用上面的共享目录。只影响文件接口，Web UI 仍从程序目录加载，保存即生效。
+                </div>
+
+                <div class="hfs-divider"></div>
+
+                <label class="form-label small" for="setRootPath">共享目录</label>
+                <input class="form-control form-control-sm hfs-mono" id="setRootPath"
+                       data-patch="rootPath" data-kind="text">
+                <div class="form-text">目录不存在会自动创建。改完需重启。</div>
+            </div>
+
+            <div class="hfs-setting-card">
+                <h6 class="hfs-card-title"><i class="bi bi-globe2"></i>动态 DNS</h6>
+                <div class="form-check form-switch">
+                    <input class="form-check-input" type="checkbox" id="setDdnsEnabled"
+                           data-patch="ddnsEnabled" data-kind="bool">
+                    <label class="form-check-label small" for="setDdnsEnabled">启用定时更新</label>
+                </div>
+
+                <label class="form-label small mt-2" for="setDdnsUrl">服务商更新地址</label>
+                <input class="form-control form-control-sm hfs-mono" id="setDdnsUrl"
+                       data-patch="ddnsUpdateUrl" data-kind="text"
+                       placeholder="https://dyn.example.com/nic/update?hostname=myhost" autocomplete="off">
+                <div class="form-text">
+                    由服务商提供；公网 IP 随请求来源带出，无需本机探测。地址里若含账号或令牌，请注意保管。
+                </div>
+
+                <div class="row g-2 mt-1">
+                    <div class="col-6">
+                        <label class="form-label small" for="setDdnsInterval">更新间隔</label>
+                        <div class="input-group input-group-sm">
+                            <input class="form-control" id="setDdnsInterval" type="number" min="1" max="1440"
+                                   data-patch="ddnsIntervalMinutes" data-kind="int">
+                            <span class="input-group-text">分钟</span>
+                        </div>
+                    </div>
+                    <div class="col-6 d-flex align-items-end">
+                        <span class="small text-body-secondary" id="ddnsStatus"></span>
+                    </div>
+                </div>
+            </div>
+
+            <div class="hfs-setting-card">
+                <h6 class="hfs-card-title"><i class="bi bi-award"></i>证书</h6>
+                <label class="form-label small" for="setCertPath">PFX 文件路径</label>
+                <input class="form-control form-control-sm hfs-mono" id="setCertPath"
+                       data-patch="certificatePath" data-kind="text" placeholder="留空使用数据目录下的 hfs-cert.pfx">
+                <label class="form-label small mt-2" for="setCertPass">PFX 口令</label>
+                <input class="form-control form-control-sm" id="setCertPass" type="password"
+                       data-patch="certificatePassword" data-kind="secret" autocomplete="new-password"
+                       placeholder="留空表示不修改">
+
+                <div class="hfs-divider"></div>
+
+                <label class="form-label small" for="certFile">或直接上传 PFX</label>
+                <div class="input-group input-group-sm">
+                    <input class="form-control" id="certFile" type="file" accept=".pfx,.p12">
+                    <input class="form-control" id="certFilePass" type="password" placeholder="口令（可空）"
+                           autocomplete="new-password" aria-label="证书口令">
+                    <button class="btn btn-outline-primary" type="button" id="certUploadBtn">上传</button>
+                </div>
+                <div class="form-text">上传后会在内存里先试加载一次，口令不对当场报错，不会等到重启才发现。</div>
+            </div>
+
+            <div class="hfs-setting-card">
+                <h6 class="hfs-card-title"><i class="bi bi-speedometer2"></i>传输</h6>
+
+                <div class="row g-2">
+                    <div class="col-6">
+                        <label class="form-label small" for="setMaxUpload">单文件上传上限</label>
+                        <div class="input-group input-group-sm">
+                            <input class="form-control" id="setMaxUpload" type="number" min="0"
+                                   data-patch="maxUploadBytes" data-kind="int" data-unit="mb">
+                            <span class="input-group-text">MB</span>
+                        </div>
+                        <div class="form-text">0 = 不限制。</div>
+                    </div>
+                    <div class="col-6">
+                        <label class="form-label small" for="setSearchLimit">搜索条数上限</label>
+                        <input class="form-control form-control-sm" id="setSearchLimit" type="number"
+                               min="1" max="1000" data-patch="searchLimit" data-kind="int">
+                    </div>
+                </div>
+
+                <div class="row g-2 mt-1">
+                    <div class="col-6">
+                        <label class="form-label small" for="setDownSpeed">下载限速（每连接）</label>
+                        <div class="input-group input-group-sm">
+                            <input class="form-control" id="setDownSpeed" type="number" min="0"
+                                   data-patch="maxDownloadSpeed" data-kind="long" data-unit="kbps">
+                            <span class="input-group-text">KB/s</span>
+                        </div>
+                    </div>
+                    <div class="col-6">
+                        <label class="form-label small" for="setUpSpeed">上传限速（每连接）</label>
+                        <div class="input-group input-group-sm">
+                            <input class="form-control" id="setUpSpeed" type="number" min="0"
+                                   data-patch="maxUploadSpeed" data-kind="long" data-unit="kbps">
+                            <span class="input-group-text">KB/s</span>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="row g-2 mt-1">
+                    <div class="col-6">
+                        <label class="form-label small" for="setChunk">分片大小</label>
+                        <div class="input-group input-group-sm">
+                            <input class="form-control" id="setChunk" type="number" min="1"
+                                   data-patch="uploadChunkSize" data-kind="int" data-unit="mb">
+                            <span class="input-group-text">MB</span>
+                        </div>
+                    </div>
+                    <div class="col-6">
+                        <label class="form-label small" for="setThreshold">大文件续传阈值</label>
+                        <div class="input-group input-group-sm">
+                            <input class="form-control" id="setThreshold" type="number" min="0"
+                                   data-patch="resumableThreshold" data-kind="long" data-unit="mb">
+                            <span class="input-group-text">MB</span>
+                        </div>
+                    </div>
+                </div>
+                <div class="form-text">0 表示不限速 / 全部走分片续传的极值由前后端共同遵守，超限会在上传前就被拒。</div>
+
+                <div class="hfs-divider"></div>
+
+                <!-- 限速管"单条多快"，这几项管"同时几条"。分成两张网格而不是混在一起，
+                     就是因为这两类参数调错了表现出来的症状完全不同 -->
+                <div class="hfs-subtitle">并发与队列</div>
+                <div class="row g-2">
+                    <div class="col-6">
+                        <label class="form-label small" for="setMaxConcurrent">同时下载上限</label>
+                        <input class="form-control form-control-sm" id="setMaxConcurrent" type="number"
+                               min="0" max="256" data-patch="maxConcurrentDownloads" data-kind="int">
+                    </div>
+                    <div class="col-6">
+                        <label class="form-label small" for="setMaxPerUser">每用户上限</label>
+                        <input class="form-control form-control-sm" id="setMaxPerUser" type="number"
+                               min="0" max="64" data-patch="maxDownloadsPerUser" data-kind="int">
+                    </div>
+                </div>
+
+                <div class="row g-2 mt-1">
+                    <div class="col-6">
+                        <label class="form-label small" for="setMaxQueued">排队上限</label>
+                        <input class="form-control form-control-sm" id="setMaxQueued" type="number"
+                               min="0" max="4096" data-patch="maxQueuedDownloads" data-kind="int">
+                    </div>
+                    <div class="col-6">
+                        <label class="form-label small" for="setQueueTimeout">排队超时</label>
+                        <div class="input-group input-group-sm">
+                            <input class="form-control" id="setQueueTimeout" type="number" min="0" max="600"
+                                   data-patch="downloadQueueTimeoutSeconds" data-kind="int">
+                            <span class="input-group-text">秒</span>
+                        </div>
+                    </div>
+                </div>
+                <div class="form-text">
+                    超出的下载会<b>排队</b>而不是被断开（断在浏览器里就是"下载失败"）。排队超时返回 503 并带 Retry-After，客户端可据此重试；0 表示不限。
+                </div>
+
+                <div class="hfs-divider"></div>
+
+                <div class="hfs-subtitle">上传并发</div>
+                <div class="row g-2">
+                    <div class="col-6">
+                        <label class="form-label small" for="setMaxConcurrentUploads">同时上传上限</label>
+                        <input class="form-control form-control-sm" id="setMaxConcurrentUploads" type="number"
+                               min="0" max="256" data-patch="maxConcurrentUploads" data-kind="int">
+                    </div>
+                    <div class="col-6">
+                        <label class="form-label small" for="setMaxUploadsPerUser">每用户上限</label>
+                        <input class="form-control form-control-sm" id="setMaxUploadsPerUser" type="number"
+                               min="0" max="64" data-patch="maxUploadsPerUser" data-kind="int">
+                    </div>
+                </div>
+
+                <div class="row g-2 mt-1">
+                    <div class="col-6">
+                        <label class="form-label small" for="setMaxQueuedUploads">排队上限</label>
+                        <input class="form-control form-control-sm" id="setMaxQueuedUploads" type="number"
+                               min="0" max="4096" data-patch="maxQueuedUploads" data-kind="int">
+                    </div>
+                    <div class="col-6">
+                        <label class="form-label small" for="setUploadQueueTimeout">排队超时</label>
+                        <div class="input-group input-group-sm">
+                            <input class="form-control" id="setUploadQueueTimeout" type="number" min="0" max="600"
+                                   data-patch="uploadQueueTimeoutSeconds" data-kind="int">
+                            <span class="input-group-text">秒</span>
+                        </div>
+                    </div>
+                </div>
+                <div class="form-text">
+                    上传与下载分开计额：一个人开满上传配额不会影响别人的下载。超限同样排队，0 表示不限。
+                </div>
+            </div>
+        </section>
+
+        <!-- ------------------------------------------------ 安全 -->
+        <section class="hfs-pane" data-settings-pane="security" hidden>
+            <div class="hfs-setting-card">
+                <h6 class="hfs-card-title"><i class="bi bi-exclamation-triangle"></i>风险清单</h6>
+                <ul class="hfs-warn-list" id="secWarnings"></ul>
+                <p class="small text-body-secondary mb-0" id="secWarningsEmpty" hidden>当前没有发现明显风险。</p>
+            </div>
+
+            <div class="hfs-setting-card">
+                <h6 class="hfs-card-title"><i class="bi bi-door-open"></i>访问控制</h6>
+
+                <div class="form-check form-switch">
+                    <input class="form-check-input" type="checkbox" id="setAnonRead"
+                           data-patch="allowAnonymousRead" data-kind="bool">
+                    <label class="form-check-label" for="setAnonRead">允许未登录访客浏览与下载</label>
+                </div>
+                <div class="form-text ms-0">关掉后所有人都必须登录；被拒时回 401，前端会直接弹登录框。</div>
+
+                <div class="form-check form-switch mt-2">
+                    <input class="form-check-input" type="checkbox" id="setHtmlInline"
+                           data-patch="serveHtmlInline" data-kind="bool">
+                    <label class="form-check-label" for="setHtmlInline">
+                        允许 HTML / SVG 直接在浏览器里打开
+                    </label>
+                </div>
+                <div class="form-text ms-0 text-danger">
+                    打开等于给存储型 XSS 开门：别人上传的页面会在本域下执行，能读走你的令牌。
+                </div>
+
+                <div class="form-check form-switch mt-2">
+                    <input class="form-check-input" type="checkbox" id="setSymlinks"
+                           data-patch="followSymlinks" data-kind="bool">
+                    <label class="form-check-label" for="setSymlinks">跟随符号链接（需重启）</label>
+                </div>
+                <div class="form-text ms-0">默认关闭，防止有人用软链接把共享目录外的文件带进来。</div>
+            </div>
+
+            <div class="hfs-setting-card">
+                <h6 class="hfs-card-title"><i class="bi bi-router"></i>反向代理</h6>
+                <label class="form-label small" for="setTrustedProxies">可信代理地址（每行一个 IP 或 CIDR）</label>
+                <textarea class="form-control form-control-sm font-monospace" id="setTrustedProxies" rows="3"
+                          data-patch="trustedProxies" data-kind="lines"
+                          placeholder="127.0.0.1&#10;10.0.0.0/8&#10;2001:db8::/32"></textarea>
+                <div class="form-text ms-0">
+                    只有来自这些地址的 <code>X-Forwarded-For</code> / <code>X-Forwarded-Proto</code> 会被采信；
+                    留空表示完全不信任转发头。修改后需重启。
+                </div>
+            </div>
+
+            <div class="hfs-setting-card">
+                <h6 class="hfs-card-title"><i class="bi bi-shield-check"></i>防护</h6>
+
+                <div class="form-check form-switch">
+                    <input class="form-check-input" type="checkbox" id="setAudit"
+                           data-patch="auditEnabled" data-kind="bool">
+                    <label class="form-check-label" for="setAudit">写审计日志（登录 / 上传 / 删除 / 改配置）</label>
+                </div>
+
+                <div class="form-check form-switch mt-2">
+                    <input class="form-check-input" type="checkbox" id="setLockout"
+                           data-patch="loginLockoutEnabled" data-kind="bool">
+                    <label class="form-check-label" for="setLockout">登录失败锁定</label>
+                </div>
+
+                <div class="row g-2 mt-1">
+                    <div class="col-6">
+                        <label class="form-label small" for="setLockThreshold">连续失败次数</label>
+                        <input class="form-control form-control-sm" id="setLockThreshold" type="number"
+                               min="1" max="100" data-patch="loginLockoutThreshold" data-kind="int">
+                    </div>
+                    <div class="col-6">
+                        <label class="form-label small" for="setLockMinutes">锁定时长（分钟）</label>
+                        <input class="form-control form-control-sm" id="setLockMinutes" type="number"
+                               min="1" max="1440" data-patch="loginLockoutMinutes" data-kind="int">
+                    </div>
+                </div>
+
+                <label class="form-label small mt-3" for="setRateLimit">每 IP 每分钟 API 请求上限</label>
+                <input class="form-control form-control-sm" id="setRateLimit" type="number"
+                       min="0" max="100000" data-patch="rateLimitPerMinute" data-kind="int">
+                <div class="form-text">0 = 不限制。上传分片与下载不计入，改完需重启。</div>
+            </div>
+
+            <div class="hfs-setting-card">
+                <h6 class="hfs-card-title"><i class="bi bi-key"></i>修改我的口令</h6>
+                <label class="form-label small" for="pwCurrent">当前口令</label>
+                <input class="form-control form-control-sm" id="pwCurrent" type="password"
+                       autocomplete="current-password">
+                <label class="form-label small mt-2" for="pwNew">新口令（至少 8 位）</label>
+                <input class="form-control form-control-sm" id="pwNew" type="password"
+                       autocomplete="new-password">
+                <label class="form-label small mt-2" for="pwConfirm">再输一次</label>
+                <input class="form-control form-control-sm" id="pwConfirm" type="password"
+                       autocomplete="new-password">
+                <button class="btn btn-sm btn-outline-primary mt-3" type="button" id="pwSubmit">修改口令</button>
+                <div class="form-text">改完所有已签发的令牌立即失效（包括当前这台设备），需要用新口令重新登录。</div>
+            </div>
+
+            <div class="hfs-setting-card">
+                <div class="d-flex align-items-center justify-content-between">
+                    <h6 class="hfs-card-title mb-0"><i class="bi bi-clock-history"></i>最近操作</h6>
+                    <button class="btn btn-sm btn-outline-secondary" type="button" id="auditRefresh">刷新</button>
+                </div>
+                <ul class="hfs-audit-list mt-2" id="auditList"></ul>
+            </div>
+        </section>
+
+        <!-- ------------------------------------------------ 账号 -->
+        <section class="hfs-pane" data-settings-pane="users" hidden>
+            <p class="small text-body-secondary">
+                每个账号按路径授权，最长前缀优先。<code>anonymous</code> 是访客条目：不可登录，只决定未登录时能做什么。
+                口令留空表示沿用原口令。
+            </p>
+            <div id="userList" class="hfs-user-list"></div>
+            <div class="d-flex gap-2 mt-2">
+                <button class="btn btn-sm btn-outline-primary" type="button" id="userAddBtn">
+                    <i class="bi bi-person-plus"></i> 添加账号
+                </button>
+                <button class="btn btn-sm btn-primary ms-auto" type="button" id="userSaveBtn">
+                    保存账号
+                </button>
+            </div>
+        </section>
+    </div>
+
+    <div class="offcanvas-footer border-top p-2 d-flex align-items-center gap-2">
+        <span class="small text-body-secondary flex-grow-1 hfs-footer-hint" id="settingsHint">
+            改动保存后立即生效；标有“需重启”的项要重启服务。
+        </span>
+        <button class="btn btn-sm btn-outline-secondary" type="button" id="settingsReload">重新读取</button>
+        <button class="btn btn-sm btn-primary" type="button" id="settingsSave">保存设置</button>
+    </div>
+</div>
+
+<!-- 隐藏的文件选择器 -->
+<input type="file" id="fileInput" multiple hidden>
+<input type="file" id="dirInput" webkitdirectory directory multiple hidden>
+
+<!-- ============================ 模态框 ============================ -->
+<div class="modal fade" id="loginModal" tabindex="-1" aria-labelledby="loginModalTitle" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-sm">
+        <form class="modal-content" id="loginForm">
+            <div class="modal-header">
+                <h5 class="modal-title" id="loginModalTitle"><i class="bi bi-shield-lock me-2"></i>管理员登录</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="关闭"></button>
+            </div>
+            <div class="modal-body">
+                <div class="mb-3">
+                    <label class="form-label" for="loginUser">用户名</label>
+                    <input class="form-control" id="loginUser" autocomplete="username" required>
+                </div>
+                <div class="mb-2">
+                    <label class="form-label" for="loginPass">口令</label>
+                    <input class="form-control" id="loginPass" type="password" autocomplete="current-password" required>
+                </div>
+                <div class="alert alert-danger py-2 px-3 small mb-0" id="loginError" hidden></div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">取消</button>
+                <button type="submit" class="btn btn-primary" id="loginSubmit">登录</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<div class="modal fade" id="previewModal" tabindex="-1" aria-labelledby="previewTitle" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-xl">
+        <div class="modal-content">
+            <div class="modal-header py-2">
+                <h6 class="modal-title text-truncate" id="previewTitle">预览</h6>
+                <a class="btn btn-sm ms-auto" id="previewDownload" title="下载原文件">
+                    <i class="bi bi-download" aria-hidden="true"></i>
+                </a>
+                <button type="button" class="btn-close ms-2" data-bs-dismiss="modal" aria-label="关闭"></button>
+            </div>
+            <div class="modal-body hfs-preview-body" id="previewBody"></div>
+        </div>
+    </div>
+</div>
+
+<div class="modal fade" id="transferModal" tabindex="-1" aria-labelledby="transferTitle" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-xl modal-dialog-scrollable">
+        <div class="modal-content">
+            <div class="modal-header py-2">
+                <h6 class="modal-title text-truncate" id="transferTitle">
+                    <i class="bi bi-speedometer2 me-1" aria-hidden="true"></i>传输监控
+                </h6>
+                <span class="ms-auto small text-body-secondary" id="transferSummary"></span>
+                <button class="btn btn-sm btn-outline-secondary ms-2" type="button" id="transferRefresh"
+                        title="立即刷新" aria-label="立即刷新">
+                    <i class="bi bi-arrow-clockwise" aria-hidden="true"></i>
+                </button>
+                <button type="button" class="btn-close ms-2" data-bs-dismiss="modal" aria-label="关闭"></button>
+            </div>
+            <div class="modal-body">
+                <h6 class="small fw-semibold text-body-secondary mb-2">进行中</h6>
+                <div class="table-responsive">
+                    <table class="table table-sm align-middle mb-4">
+                        <thead class="small text-body-secondary">
+                        <tr>
+                            <th scope="col">类型</th>
+                            <th scope="col">用户</th>
+                            <th scope="col">文件</th>
+                            <th scope="col" class="hfs-transfer-progress-col">进度</th>
+                            <th scope="col" class="text-end">速度</th>
+                            <th scope="col" class="text-end">操作</th>
+                        </tr>
+                        </thead>
+                        <tbody id="transferActive"></tbody>
+                    </table>
+                </div>
+
+                <h6 class="small fw-semibold text-body-secondary mb-2">排队中</h6>
+                <div class="table-responsive">
+                    <table class="table table-sm align-middle mb-0">
+                        <thead class="small text-body-secondary">
+                        <tr>
+                            <th scope="col">类型</th>
+                            <th scope="col">用户</th>
+                            <th scope="col">文件</th>
+                            <th scope="col" class="text-end">大小</th>
+                            <th scope="col" class="text-end">已等待</th>
+                        </tr>
+                        </thead>
+                        <tbody id="transferQueued"></tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="modal fade" id="promptModal" tabindex="-1" aria-labelledby="promptModalTitle" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-sm">
+        <form class="modal-content" id="promptForm">
+            <div class="modal-header">
+                <h5 class="modal-title" id="promptModalTitle">输入名称</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="关闭"></button>
+            </div>
+            <div class="modal-body">
+                <label class="form-label small text-body-secondary" for="promptInput" id="promptLabel">名称</label>
+                <input class="form-control" id="promptInput" required>
+                <div class="invalid-feedback" id="promptError"></div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">取消</button>
+                <button type="submit" class="btn btn-primary" id="promptSubmit">确定</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<div class="modal fade" id="confirmModal" tabindex="-1" aria-labelledby="confirmModalTitle" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title" id="confirmModalTitle">确认操作</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="关闭"></button>
+            </div>
+            <div class="modal-body">
+                <p class="mb-2" id="confirmText"></p>
+                <p class="small text-danger mb-0" id="confirmWarn" hidden></p>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">取消</button>
+                <button type="button" class="btn btn-danger" id="confirmOk">确认</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Toast 容器 -->
+<div class="toast-container position-fixed bottom-0 end-0 p-3 hfs-toasts" id="toastContainer" aria-live="polite" aria-atomic="true"></div>
+
+<script src="lib/bootstrap/bootstrap.bundle.min.js"></script>
+<script src="js/i18n.js"></script>
+<script src="js/api.js"></script>
+<script src="js/settings.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
