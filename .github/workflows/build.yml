@@ -69,3 +69,40 @@ jobs:
           name: portability-${{ matrix.os }}
           path: ${{ env.HFS_REPORT_DIR }}
           if-no-files-found: warn
+
+  report:
+    # 把三个平台的报告合并到一页 summary 里。"是否一致"这个问题应该一眼能答，
+    # 而不是在三个 job 的页面之间来回切。
+    name: 三平台汇总
+    needs: build
+    if: always()
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: reports
+          pattern: portability-*
+          merge-multiple: true
+
+      - name: 合并到 job summary
+        run: |
+          {
+            echo "# 三平台一致性汇总"
+            echo
+            echo "同一份用例在 Windows / Linux / macOS 上的结果。每节末尾的「平台事实」表"
+            echo "是该平台文件系统的实测能力——凡是两项能力不同的地方，对应的断言就会被标成 ⚠️ 预期差异。"
+            echo
+            for f in reports/*.md; do
+              cat "$f"
+              echo
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: 上传合并报告
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: portability-all
+          path: reports
+          if-no-files-found: warn
