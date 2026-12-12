@@ -177,11 +177,16 @@ pwsh -File tools/check-conditional-get.ps1
 
 Actions 的 job 日志与 artifact 下载都要求认证，公开仓库也一样——结果是"CI 绿了"看得到、
 "每条断言的具体数值"却取不回。所以汇总 job 会把合并报告强制推送到 `ci-reports` 分支，
-它是一份普通文件，用 contents 接口就能匿名读：
+它只是一份普通文件，直接看就行：
+
+<https://raw.githubusercontent.com/xinxindiandeng/http-file-server/ci-reports/summary.md>
 
 ```bash
-curl -s https://api.github.com/repos/xinxindiandeng/http-file-server/contents/summary.md?ref=ci-reports \
-  -H 'Accept: application/vnd.github+json' | python -c "import sys,json,base64;print(base64.b64decode(json.load(sys.stdin)['content']).decode())"
+curl -sL https://raw.githubusercontent.com/xinxindiandeng/http-file-server/ci-reports/summary.md
+# 走 API 也可以（局域网里 raw 被拦时更稳）：
+curl -s "https://api.github.com/repos/xinxindiandeng/http-file-server/contents/summary.md?ref=ci-reports" \
+  -H 'Accept: application/vnd.github+json' \
+  | python -c "import sys,json,base64;print(base64.b64decode(json.load(sys.stdin)['content']).decode())"
 ```
 
 报告里每个平台一张「平台事实」表 + 一张逐条断言表，三节对照即可判断差异是平台能力还是实现缺陷。
