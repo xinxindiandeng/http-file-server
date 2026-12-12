@@ -22,8 +22,10 @@ jobs:
         os: [windows-latest, ubuntu-latest, macos-latest]
 
     env:
-      # 探针把 markdown/json 报告写到这里，最后作为 artifact 上传
-      HFS_REPORT_DIR: ${{ runner.temp }}/hfs-report
+      # 探针把 markdown/json 报告写到这里，最后作为 artifact 上传。
+      # 用 github.workspace 而不是 runner.temp：job 级 env 里没有 runner 上下文，
+      # 写 ${{ runner.temp }} 会让整个工作流在校验阶段就失败（表现为 0 个 job）。
+      HFS_REPORT_DIR: ${{ github.workspace }}/portability-report
 
     steps:
       - uses: actions/checkout@v4

@@ -24,6 +24,8 @@ hfs-cert-upload.pfx
 # ---------------------------------------------------------------- 本地验证产物
 # 开发期的探针脚本会把共享目录、服务端日志、Chrome profile 与截图写到这里
 out/
+# CI 上跨平台探针的报告目录（workflow 里用 github.workspace 拼出来）
+portability-report/
 .screenshots/
 .workbuddy/
 .trae-html-share-packages/
