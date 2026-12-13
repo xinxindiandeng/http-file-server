@@ -34,7 +34,27 @@
 
 ![设置](docs/images/desktop-settings.png)
 
-浏览器端是 Bootstrap 5 的响应式界面，移动端会把表格折成卡片；管理入口在顶栏的「设置」抽屉。
+浏览器端是 Bootstrap 5 的响应式界面：磨砂玻璃主题、明暗两套配色、移动端表格折成卡片，管理入口在顶栏的「设置」抽屉。以下截图同样来自真实运行的服务。
+
+| 文件列表 | 图片预览 |
+| --- | --- |
+| ![文件列表](docs/images/web-files.png) | ![图片预览](docs/images/web-preview-image.png) |
+
+| 文本预览 | 页内搜索（Ctrl+F） |
+| --- | --- |
+| ![文本预览](docs/images/web-preview-text.png) | ![页内搜索](docs/images/web-preview-search.png) |
+
+| 上传队列 | 传输监控 |
+| --- | --- |
+| ![上传队列](docs/images/web-upload.png) | ![传输监控](docs/images/web-transfers.png) |
+
+| 设置（管理员） | 暗色主题 |
+| --- | --- |
+| ![设置](docs/images/web-settings.png) | ![暗色主题](docs/images/web-dark.png) |
+
+| 管理员登录 | 移动端（390 × 844） |
+| --- | --- |
+| ![登录](docs/images/web-login.png) | <img src="docs/images/web-mobile.png" width="240" alt="移动端"> |
 
 ## 项目结构
 
