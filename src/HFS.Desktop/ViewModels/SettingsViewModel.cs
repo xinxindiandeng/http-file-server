@@ -81,6 +81,17 @@ namespace HFS.Desktop.ViewModels
         [ObservableProperty]
         private string _editRootPath = string.Empty;
 
+        /// <summary>额外共享路径（挂载），一行一条「名称=磁盘目录」，与网页端设置抽屉同一套记法</summary>
+        [ObservableProperty]
+        private string _editVirtualFolders = string.Empty;
+
+        /// <summary>挂在配置里、目录却不在磁盘上的那些名字（换盘 / 改目录名之后）</summary>
+        [ObservableProperty]
+        private string _mountWarnText = string.Empty;
+
+        [ObservableProperty]
+        private bool _hasMountWarnings;
+
         [ObservableProperty]
         private string _rootPath = string.Empty;
 
@@ -216,6 +227,20 @@ namespace HFS.Desktop.ViewModels
                     string.Equals(c.Value, snapshot.Server.BindAddress, StringComparison.OrdinalIgnoreCase));
 
                 EditRootPath = snapshot.Server.RootPath;
+
+                EditVirtualFolders = string.Join(Environment.NewLine,
+                    snapshot.Server.VirtualFolders.Select(v => v.Name + "=" + v.Path));
+
+                // 目录被移走后挂载仍在配置里：只提醒，不替用户删——换盘重启的机器上自动删配置等于丢数据
+                var missingMounts = snapshot.Server.VirtualFolders
+                    .Where(v => !v.Exists)
+                    .Select(v => v.Name)
+                    .ToList();
+                HasMountWarnings = missingMounts.Count > 0;
+                MountWarnText = HasMountWarnings
+                    ? "这些名字对应的目录当前不在磁盘上：" + string.Join("、", missingMounts)
+                      + "。挂载仍然有效，把目录放回去就恢复。"
+                    : string.Empty;
                 EditHttpsMode = snapshot.Server.HttpsMode switch
                 {
                     "both" => 1,

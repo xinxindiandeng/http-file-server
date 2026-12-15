@@ -77,6 +77,19 @@
                                         Command="{Binding OpenDownloadFolderCommand}" />
                             </Grid>
                         </StackPanel>
+
+                        <Border Height="1" Background="#3364748B" Margin="0,3" />
+
+                        <StackPanel Spacing="3">
+                            <TextBlock Text="额外共享路径（每行 名称=磁盘目录）" Classes="label" />
+                            <TextBox Classes="field" Text="{Binding EditVirtualFolders}"
+                                     AcceptsReturn="True" Height="88" TextWrapping="NoWrap" />
+                            <TextBlock Text="名称就是 URL 里的第一段（docs 对应 /docs/）；保存即生效，不需要重启。"
+                                       Classes="faint" TextWrapping="Wrap" />
+                            <TextBlock Text="{Binding MountWarnText}" Foreground="#B45309"
+                                       FontSize="11.5" TextWrapping="Wrap"
+                                       IsVisible="{Binding HasMountWarnings}" />
+                        </StackPanel>
                         <CheckBox IsChecked="{Binding MinimizeToTray}"
                                   Content="关闭窗口后留在托盘后台运行" FontSize="12" />
                         <TextBlock Text="关闭窗口不会退出程序；从托盘菜单可以重新打开或彻底退出。"

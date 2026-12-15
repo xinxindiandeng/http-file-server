@@ -96,6 +96,11 @@
         bindAddress: function (s) { return s.server.bindAddress; },
         publicHost: function (s) { return s.server.publicHost; },
         virtualHosts: function (s) { return s.server.virtualHosts || []; },
+        // 挂载在界面上用「名称=磁盘目录」一行一条表达，跟虚拟主机同一套写法；
+        // 提交前再拆成服务端要的对象数组（见 collectPatch）
+        virtualFolders: function (s) {
+            return (s.server.virtualFolders || []).map(function (f) { return f.name + '=' + f.path; });
+        },
         httpsMode: function (s) { return s.server.httpsMode; },
         httpsPort: function (s) { return s.server.httpsPort; },
         useHttpsRedirection: function (s) { return s.server.useHttpsRedirection; },
@@ -172,6 +177,17 @@
         });
 
         syncBindPick();
+
+        // 挂载路径被移走（换盘、改目录名）时配置还在，提醒一句，别让用户以为挂载丢了
+        var mounts = (snapshot && snapshot.server && snapshot.server.virtualFolders) || [];
+        var missing = mounts.filter(function (f) { return !f.exists; });
+        var mountWarn = $('#setMountsWarn');
+        if (mountWarn) {
+            mountWarn.hidden = missing.length === 0;
+            mountWarn.textContent = missing.length === 0 ? '' :
+                '这些名字对应的目录当前在磁盘上不存在：' + missing.map(function (f) { return f.name; }).join('、')
+                + '。挂载本身仍然有效，把目录放回去就恢复。';
+        }
 
         // DDNS 最近一次运行结果（只读，来自快照）
         var ddns = snapshot && snapshot.ddns;
@@ -301,6 +317,19 @@
 
             if (raw !== String(values[key])) patch[key] = raw;
         });
+
+        if (patch.virtualFolders) {
+            // 服务端要的是 [{name, path}]，这里把「名称=磁盘目录」拆开。
+            // 少了 = 就不猜，把整行当名字、路径留空，让服务端报"没有填写磁盘路径"——
+            // 在界面上静默丢弃一条写错的挂载，比报错更糟。
+            // ponytail: 只按第一个 = 切分，名字里带 = 的挂载在这套输入方式下表达不了（校验层允许）。
+            patch.virtualFolders = patch.virtualFolders.map(function (line) {
+                var at = line.indexOf('=');
+                return at < 0
+                    ? { name: line, path: '' }
+                    : { name: line.slice(0, at).trim(), path: line.slice(at + 1).trim() };
+            });
+        }
 
         return patch;
     }

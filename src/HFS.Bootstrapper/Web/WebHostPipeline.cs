@@ -333,14 +333,33 @@ namespace HFS.Bootstrapper.Web
                     return;
                 }
 
-                if (!File.Exists(indexPath))
+                var info = new FileInfo(indexPath);
+                if (!info.Exists)
                 {
                     context.Response.StatusCode = StatusCodes.Status404NotFound;
                     return;
                 }
 
+                // 首页是每次导航与刷新都要请求的唯一"没有验证器"的资源：静态文件和 API
+                // 都带 ETag，只有它每次整份重传。补上大小+时间派生的 ETag 与 Last-Modified，
+                // 未改动时回 304（浏览器连 HTML 都不重新解析）。
+                var lastModified = new DateTimeOffset(info.LastWriteTimeUtc, TimeSpan.Zero);
+                var etag = ConditionalRequest.BuildETag(info.Length, lastModified);
+                var headers = context.Response.Headers;
+                headers["Cache-Control"] = "no-cache, must-revalidate";
+                headers["ETag"] = etag;
+                headers["Last-Modified"] = lastModified.ToString("R");
+
+                if (ConditionalRequest.IsNotModified(
+                        context.Request.Headers.IfNoneMatch.ToString(),
+                        context.Request.Headers.IfModifiedSince.ToString(),
+                        etag, lastModified))
+                {
+                    context.Response.StatusCode = StatusCodes.Status304NotModified;
+                    return;
+                }
+
                 context.Response.ContentType = "text/html; charset=utf-8";
-                context.Response.Headers["Cache-Control"] = "no-cache, must-revalidate";
                 await context.Response.SendFileAsync(indexPath);
             });
         }

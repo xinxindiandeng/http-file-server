@@ -65,7 +65,7 @@
 | `src/HFS.Server` | 控制台入口：解析配置、启动宿主、打印摘要、退出码 |
 | `src/HFS.Desktop` | Avalonia 桌面客户端，进程内直接托管同一个宿主 |
 | `src/HFS.Plugins.Abstractions` | 插件契约（只依赖 `IServiceCollection` / `IApplicationBuilder`） |
-| `tests/HFS.Checks` | 零依赖断言程序，119 条断言覆盖文件名、权限、条件请求、上传会话、下载队列、秒传、虚拟主机、路径规范化等 |
+| `tests/HFS.Checks` | 零依赖断言程序，124 条断言覆盖文件名、权限、条件请求、上传会话、下载队列、秒传、虚拟主机、路径规范化等 |
 
 ```
 HFS.slnx
@@ -105,12 +105,17 @@ dotnet run --project src/HFS.Desktop
 **发布**
 
 ```bash
-# 服务端（框架依赖，约 3 MB）
+# 服务端（框架依赖，实测 34 个文件 / 2.5 MB）
 dotnet publish src/HFS.Server -c Release -o dist/server
 
-# 桌面端（Windows x64 单目录）
+# 桌面端（Windows x64 单目录，实测 63 个文件 / 28 MB）
 dotnet publish src/HFS.Desktop -c Release -r win-x64 -o dist/desktop
 ```
+
+产物是自包含的一次性目录：`wwwroot`（含 `lib/` 下的 Bootstrap 与图标字体）、`appsettings.json`
+都在里面，**不需要再额外拷静态资源**。整个目录复制到目标机器后直接运行 `HFS.Server.exe`
+（或 `HFS.Desktop.exe`）即可；运行期数据默认写到程序目录下的 `data/`，目标目录只读时用
+`HFS_DATA_DIR` 指到可写位置——首次启动日志会打印实际生效的数据目录与共享目录，用它确认。
 
 ## 配置
 
@@ -170,7 +175,7 @@ HFS_Hfs__MaxConcurrentDownloads=16
 
 ```bash
 # 纯逻辑断言：文件名、权限、条件请求、上传会话恢复、秒传索引
-dotnet run --project tests/HFS.Checks            # 119 条断言，失败即退出码 1
+dotnet run --project tests/HFS.Checks            # 124 条断言，失败即退出码 1
 
 # 功能面断言：进程内起真实 Kestrel，真的走 HTTP
 dotnet run --project tests/HFS.Portability -- http

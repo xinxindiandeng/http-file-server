@@ -104,6 +104,12 @@ Check("IMS 早于修改时间返回已修改",
     !ConditionalRequest.IsNotModified(null, modified.AddSeconds(-10).ToString("R"), etag, modified));
 Check("ETag 优先于 IMS",
     !ConditionalRequest.IsNotModified("\"other\"", modified.ToString("R"), etag, modified));
+// 首页（SPA 回退）也用这套验证器：文件一改，大小或时间必然变，旧 ETag 必须失效，
+// 否则改版后浏览器会一直拿 304 跑旧界面
+Check("大小变化使 ETag 失效",
+    !string.Equals(ConditionalRequest.BuildETag(1235, modified), etag, StringComparison.Ordinal));
+Check("修改时间变化使 ETag 失效",
+    !string.Equals(ConditionalRequest.BuildETag(1234, modified.AddTicks(1)), etag, StringComparison.Ordinal));
 
 // ---------------------------------------------------------------- 上传并发池
 Section("UploadScheduler");
@@ -333,7 +339,23 @@ Section("WebI18n");
     Check("字典条目已解析", keys.Count > 150, keys.Count.ToString());
     Check("字典没有重复 key", duplicateKeys.Count == 0, string.Join(" / ", duplicateKeys));
     Check("关键文案有译文",
-        new[] { "名称", "大小", "上传", "登录", "设置已保存" }.All(k => keys.Contains(k)));
+        new[] { "名称", "大小", "上传", "登录", "设置已保存", "挂载（每行 " }.All(k => keys.Contains(k)));
+
+    // 用户内容（文件名、路径、预览到的文件正文、审计详情）必须原样保留：
+    // 少一个选择器，英文界面就会把文件内容当界面文案改写。
+    var skipStart = i18n.IndexOf("var SKIP_SELECTOR =", StringComparison.Ordinal);
+    var skipEnd = skipStart < 0 ? -1 : i18n.IndexOf(';', skipStart);
+    var skipSelector = skipStart >= 0 && skipEnd > skipStart ? i18n[skipStart..skipEnd] : "";
+    var userContentSelectors = new[]
+    {
+        ".hfs-name-text", ".hfs-name-desc", ".hfs-upload-name", ".hfs-transfer-path",
+        ".hfs-text-code", "#auditList .audit-target", "#previewTitle", "#searchBannerText"
+    };
+    Check("SKIP_SELECTOR 圈住用户内容",
+        userContentSelectors.All(s => skipSelector.Contains(s, StringComparison.Ordinal)),
+        string.Join(" / ", userContentSelectors.Where(s => !skipSelector.Contains(s, StringComparison.Ordinal))));
+    Check("面包屑只翻译根目录", i18n.Contains("#breadcrumb .breadcrumb-item:not(:first-child)"));
+    Check("tr() 对纯 ASCII 文本提前返回", i18n.Contains(@"[^\x00-\x7f]"));
 }
 
 // ---------------------------------------------------------------- 秒传指纹 / 内容索引 / 收尾队列

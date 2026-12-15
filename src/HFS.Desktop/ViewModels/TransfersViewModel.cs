@@ -50,15 +50,21 @@ namespace HFS.Desktop.ViewModels
             {
                 _timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
                 _timer.Tick += (_, _) => Refresh();
-                _timer.Start();
             }
 
+            // 服务重启会再次 Attach：上一次停机把计时器停了，这里必须重新起步
+            _timer.Start();
             Refresh();
         }
 
         public void SetRunning(bool running)
         {
             _serviceRunning = running;
+
+            // 服务停了就没有新快照可读，别让计时器每秒空转一次（笔记本上是白耗电）
+            if (running) _timer?.Start();
+            else _timer?.Stop();
+
             Refresh();
         }
 

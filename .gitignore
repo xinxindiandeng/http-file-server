@@ -5,6 +5,7 @@
 **/.vs/
 **/TestResults/
 src/artifacts/
+dist/
 *.user
 *.suo
 

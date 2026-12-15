@@ -10,26 +10,24 @@ using HFS.Desktop.ViewModels;
 
 namespace HFS.Desktop.Services
 {
-    /// <summary>一次审计读取的结果：行 + 文件名，页面只负责展示。</summary>
-    public sealed record AuditTail(IReadOnlyList<AuditRow> Rows, string FileName);
-
     /// <summary>
     /// 读审计目录里最新的文件。
-    /// 只取尾部 N 行——审计按天累积，一天几万条很常见，整份读进来再截断是白花内存。
+    /// 只留尾部 N 行——审计按天累积，一天几万条很常见；读的时候用固定大小的队列滚过去，
+    /// 内存里始终只留 N 行，不会把整天的记录堆成 List。
     /// </summary>
     public sealed class AuditLogReader
     {
-        public async Task<AuditTail> ReadRecentAsync(
+        public async Task<IReadOnlyList<AuditRow>> ReadRecentAsync(
             string? directory, Account? viewer, int lineCount = 300)
         {
             if (string.IsNullOrWhiteSpace(directory) || !Directory.Exists(directory))
-                return new AuditTail(Array.Empty<AuditRow>(), string.Empty);
+                return Array.Empty<AuditRow>();
 
             var file = Directory.EnumerateFiles(directory, "audit-*.log")
                 .OrderByDescending(f => f, StringComparer.OrdinalIgnoreCase)
                 .FirstOrDefault();
 
-            if (file == null) return new AuditTail(Array.Empty<AuditRow>(), string.Empty);
+            if (file == null) return Array.Empty<AuditRow>();
 
             var rows = new List<AuditRow>();
             foreach (var line in await ReadTailAsync(file, lineCount).ConfigureAwait(true))
@@ -48,7 +46,7 @@ namespace HFS.Desktop.Services
             }
 
             rows.Reverse();
-            return new AuditTail(rows, Path.GetFileName(file));
+            return rows;
         }
 
         private static AuditRow? Parse(string line)
@@ -76,7 +74,14 @@ namespace HFS.Desktop.Services
             }
         }
 
-        /// <summary>从文件尾部倒着读，凑够 N 行就停（不解析前面的内容）</summary>
+        /// <summary>
+        /// 顺序读完整份文件，用定长队列只留最后 N 行。
+        /// <para>
+        /// ponytail: 代价是 O(文件大小)，每次刷新都从头扫一遍。审计文件一天几万行、几十 MB，
+        /// 桌面端只在切页/手动刷新时读一次，实测没有卡顿；真遇到超大日志再改成从文件尾部
+        /// seek 倒读（要把 UTF-8 多字节的截断处理掉），现阶段不值得。
+        /// </para>
+        /// </summary>
         private static async Task<IReadOnlyList<string>> ReadTailAsync(string path, int count)
         {
             using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);

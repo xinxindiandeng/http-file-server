@@ -27,9 +27,6 @@ namespace HFS.Desktop.ViewModels
         private string _auditStatus = "尚未加载";
 
         [ObservableProperty]
-        private string _auditSource = "—";
-
-        [ObservableProperty]
         private bool _hasAuditRows;
 
         public void Attach(AuditLogReader reader)
@@ -46,15 +43,14 @@ namespace HFS.Desktop.ViewModels
 
             try
             {
-                var tail = await _reader
+                var rows = await _reader
                     .ReadRecentAsync(_directory, _identity.Account, 300)
                     .ConfigureAwait(true);
 
                 AuditRows.Clear();
-                foreach (var row in tail.Rows) AuditRows.Add(row);
+                foreach (var row in rows) AuditRows.Add(row);
 
                 HasAuditRows = AuditRows.Count > 0;
-                AuditSource = string.IsNullOrEmpty(tail.FileName) ? "无审计文件" : tail.FileName;
                 AuditStatus = AuditRows.Count == 0
                     ? "还没有操作记录。"
                     : string.Format("最近 {0} 条", AuditRows.Count);

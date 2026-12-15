@@ -68,9 +68,6 @@ namespace HFS.Desktop.ViewModels
         private string _folderStatus = "选择左侧目录查看文件";
 
         [ObservableProperty]
-        private bool _isFolderLoading;
-
-        [ObservableProperty]
         private bool _hasCurrentItems;
 
         [ObservableProperty]
@@ -185,7 +182,6 @@ namespace HFS.Desktop.ViewModels
             // 用序号判定"我是不是最后一次点击"，不是就直接丢弃结果。
             var ticket = Interlocked.Increment(ref _folderLoading);
 
-            IsFolderLoading = true;
             CurrentPath = path;
             UpdateBreadcrumbs(path);
             CurrentFolderTitle = DescribePath(path);
@@ -226,10 +222,6 @@ namespace HFS.Desktop.ViewModels
                 CurrentItems.Clear();
                 HasCurrentItems = false;
                 FolderStatus = "读取失败：" + e.Message;
-            }
-            finally
-            {
-                if (ticket == Volatile.Read(ref _folderLoading)) IsFolderLoading = false;
             }
         }
 

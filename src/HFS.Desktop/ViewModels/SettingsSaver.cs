@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using HFS.Bootstrapper.Settings;
 
 namespace HFS.Desktop.ViewModels
@@ -62,12 +63,24 @@ namespace HFS.Desktop.ViewModels
             if (problems.Count > 0)
                 return new SaveOutcome(string.Join("；", problems), SaveOutcomeKind.Error);
 
+            // 挂载：一行「名称=磁盘目录」。少了 = 不猜，把整行当名字、路径留空，
+            // 交给服务端校验报"没有填写磁盘路径"——界面上静默丢掉一条写错的挂载比报错难查。
+            var folders = new List<VirtualFolderWriteDto>();
+            foreach (var line in form.EditVirtualFolders.Split('\n').Select(l => l.Trim()).Where(l => l.Length > 0))
+            {
+                var at = line.IndexOf('=');
+                folders.Add(at < 0
+                    ? new VirtualFolderWriteDto { Name = line, Path = string.Empty }
+                    : new VirtualFolderWriteDto { Name = line[..at].Trim(), Path = line[(at + 1)..].Trim() });
+            }
+
             var request = new UpdateSettingsRequest
             {
                 Port = port,
                 BindAddress = form.EditBind.Trim(),
                 PublicHost = form.EditPublicHost.Trim(),
                 RootPath = form.EditRootPath.Trim(),
+                VirtualFolders = folders,
                 HttpsMode = form.EditHttpsMode switch { 1 => "both", 2 => "https-only", _ => "off" },
                 HttpsPort = httpsPort,
                 MaxUploadBytes = (long)Math.Round(uploadMb * 1024 * 1024),

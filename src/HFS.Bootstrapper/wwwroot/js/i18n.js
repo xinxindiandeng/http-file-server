@@ -8,8 +8,8 @@
       aria-label，动态渲染出来的节点由 MutationObserver 兜住。因此 app.js /
       settings.js 里现有的拼接代码不用逐句改成 t('...')。
    3) 原文存 WeakMap（切回中文时还原），不放 DOM 属性：不污染页面、不随节点回收泄漏。
-   4) 文件名 / 路径 / 用户输入必须原样保留，靠 SKIP_SELECTOR 圈出来，而不是靠
-      "字典里碰巧没有这个词"。
+   4) 文件名 / 路径 / 预览到的文件内容 / 用户输入必须原样保留，靠 SKIP_SELECTOR
+      圈出来，而不是靠"字典里碰巧没有这个词"。
    ============================================================================= */
 (function () {
     'use strict';
@@ -139,6 +139,11 @@
         '下载原文件': 'Download original',
         '立即刷新': 'Refresh now',
 
+        /* ---- 预览（文本 / 媒体） ---- */
+        '上一个': 'Previous',
+        '下一个': 'Next',
+        '搜索（Enter 下一个 / Shift+Enter 上一个）': 'Search (Enter = next, Shift+Enter = previous)',
+
         /* ---- 设置：外壳 / 概览 ---- */
         '概览': 'Overview',
         '服务': 'Server',
@@ -189,6 +194,10 @@
         '按请求 Host 精确匹配切换共享根；未匹配或留空时使用上面的共享目录。只影响文件接口，Web UI 仍从程序目录加载，保存即生效。':
             'Switches the shared root by exact request Host match; unmatched or empty uses the shared folder above. Applies to file APIs only — the web UI still loads from the program folder. Takes effect on save.',
         '目录不存在会自动创建。改完需重启。': 'The folder is created if missing. Restart required after changing.',
+        '挂载（每行 ': 'Mounts (one per line: ',
+        '名称=磁盘目录': 'name=folder',
+        '名称就是 URL 里的第一段（docs 对应 /docs/）；保存即生效，不需要重启。':
+            'The name becomes the first URL segment (docs maps to /docs/); takes effect on save, no restart needed.',
         '动态 DNS': 'Dynamic DNS',
         '启用定时更新': 'Enable scheduled updates',
         '服务商更新地址': 'Provider update URL',
@@ -406,7 +415,19 @@
             'Could not load address candidates ($1); enter an IP or * manually.'],
         [/数值不合法：/g, 'Invalid number: '],
         [/读取失败：/g, 'Load failed: '],
-        [/证书已保存（重启后生效）：/g, 'Certificate saved (takes effect after a restart): ']
+        [/证书已保存（重启后生效）：/g, 'Certificate saved (takes effect after a restart): '],
+        [/(\d+) 行/g, '$1 lines'],
+        [/编码 ([A-Z0-9-]+)/g, 'encoding $1'],
+        // 预览状态栏是若干片段拼起来的，整句字典匹配不到，只能按片段换
+        [/加载中…/g, 'loading…'],
+        [/搜索中…/g, 'searching…'],
+        [/已全部加载/g, 'loaded in full'],
+        [/滚动到底部继续加载/g, 'scroll to the bottom to load more'],
+        [/超过 (.*)，仅预览前段；完整内容请下载/g,
+            'Over $1 — previewing the first part only; download the file for the full content'],
+        [/响应提前结束（HTTP (.*)，收到 (\d+) \/ (\d+) 字节）；完整内容请下载/g,
+            'Response ended early (HTTP $1, received $2 / $3 bytes); download the file for the full content'],
+        [/前 (.*) 内无匹配/g, 'No matches in the first $1']
     ];
 
     /* ================================================================ 状态 */
@@ -429,23 +450,25 @@
     function tr(text) {
         if (!text) return text;
         if (Object.prototype.hasOwnProperty.call(DICT, text)) return DICT[text];
+        // 片段规则全是中文锚点，纯 ASCII 不可能命中：列表里绝大多数节点是大小 / 日期 /
+        // 文件名，跳过这 40 多条正则是渲染 500 行时最划算的一刀
+        if (!/[^\x00-\x7f]/.test(text)) return text;
         var out = text;
         for (var i = 0; i < PATTERNS.length; i++) out = out.replace(PATTERNS[i][0], PATTERNS[i][1]);
         return out;
     }
 
-    // 文件名、路径、搜索词、用户名等用户内容一律不碰
+    // 文件名、路径、搜索词、预览到的文件内容、审计详情等用户内容一律不碰。
+    // 面包屑首项是"根目录"（界面文案），其余项是磁盘上的文件夹名 —— 用选择器一次说完，
+    // 省掉每个节点第二次 closest()。
     var SKIP_SELECTOR = '[data-i18n-ignore], .hfs-name-text, .hfs-name-desc,' +
-        ' .hfs-upload-name, .hfs-transfer-path, #searchBannerText, #previewTitle';
+        ' .hfs-upload-name, .hfs-transfer-path, .hfs-text-code, .hfs-preview-media,' +
+        ' .hfs-preview-frame, #auditList .audit-target, #searchBannerText, #previewTitle,' +
+        ' #breadcrumb .breadcrumb-item:not(:first-child)';
 
     function skipped(node) {
         var elNode = node.nodeType === 1 ? node : node.parentElement;
-        if (!elNode || !elNode.closest) return true;
-        if (elNode.closest(SKIP_SELECTOR)) return true;
-        // 面包屑首项是"根目录"（界面文案），其余项是磁盘上的文件夹名
-        var crumb = elNode.closest('#breadcrumb .breadcrumb-item');
-        if (crumb && crumb.parentElement && crumb !== crumb.parentElement.firstElementChild) return true;
-        return false;
+        return !elNode || !elNode.closest || !!elNode.closest(SKIP_SELECTOR);
     }
 
     function applyText(node) {

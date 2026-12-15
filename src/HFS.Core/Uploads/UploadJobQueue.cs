@@ -66,13 +66,17 @@ namespace HFS.Core.Uploads
                 EnqueuedAt = DateTimeOffset.UtcNow,
             };
 
+            // 先计数再投递：消费者可能立刻取走这条任务并把 Pending 减掉，
+            // 反过来写会让计数短暂变成 -1，"待处理 + 运行 + 完成"当场对不上
+            Interlocked.Increment(ref _pending);
+
             if (!_channel.Writer.TryWrite(job))
             {
+                Interlocked.Decrement(ref _pending);
                 Interlocked.Increment(ref _dropped);
                 return null;
             }
 
-            Interlocked.Increment(ref _pending);
             _jobs[job.Id] = job;
             Trim();
             return job.Id;

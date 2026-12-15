@@ -1728,11 +1728,6 @@
 
     /* ================================================================ 上传 */
 
-    function uploadLimitText() {
-        var limit = state.config.maxUploadBytes;
-        return limit > 0 ? formatSize(limit) : '';
-    }
-
     function enqueueFiles(fileList, basePath) {
         if (!fileList || !fileList.length) return;
         if (!requireAuth()) return;

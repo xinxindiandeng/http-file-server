@@ -74,12 +74,6 @@ namespace HFS.Desktop.ViewModels
         private string _rootPathText = "—";
 
         [ObservableProperty]
-        private bool _hasRecentFiles;
-
-        [ObservableProperty]
-        private bool _hasOverviewAudit;
-
-        [ObservableProperty]
         private string _scanStatus = "尚未统计";
 
         public void Attach(ServerCatalog catalog, AuditLogReader auditReader, DesktopPreferences prefs)
@@ -244,8 +238,6 @@ namespace HFS.Desktop.ViewModels
                 foreach (var file in recent.OrderByDescending(f => f.ModifiedText).Take(8))
                     RecentFiles.Add(file);
 
-                HasRecentFiles = RecentFiles.Count > 0;
-
                 await RefreshAuditAsync().ConfigureAwait(true);
             }
             finally
@@ -259,13 +251,12 @@ namespace HFS.Desktop.ViewModels
         {
             if (_auditReader == null) return;
 
-            var tail = await _auditReader
+            var rows = await _auditReader
                 .ReadRecentAsync(_auditDirectory, _identity.Account, 6)
                 .ConfigureAwait(true);
 
             OverviewAudit.Clear();
-            foreach (var row in tail.Rows) OverviewAudit.Add(row);
-            HasOverviewAudit = OverviewAudit.Count > 0;
+            foreach (var row in rows) OverviewAudit.Add(row);
             StatAuditText = OverviewAudit.Count > 0 ? OverviewAudit.Count + " 条" : "—";
         }
     }

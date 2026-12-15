@@ -51,6 +51,15 @@ internal static class Checks
             && script.Text.Contains("/api/filesystem", StringComparison.Ordinal),
             "200 且含接口调用", ((int)script.Status).ToString());
 
+        // 首页是唯一由 SPA 回退下发的资源：它没有 ETag 时，每次导航/刷新都要整份重传
+        // （其余静态资源都走 304）。这里断言验证器确实存在且生效。
+        report.Check(GStatic, "首页带 ETag", !string.IsNullOrEmpty(index.ETag),
+            "有 ETag", index.ETag ?? "(null)");
+        var indexCached = await SendAsync(client, WithHeader(Req(HttpMethod.Get, "/"), "If-None-Match", index.ETag));
+        report.Check(GStatic, "首页 If-None-Match 命中 304",
+            indexCached.Status == HttpStatusCode.NotModified,
+            "304", $"{(int)indexCached.Status} / {indexCached.Body.Length} 字节");
+
         var missingApi = await SendAsync(client, Req(HttpMethod.Get, "/api/no-such-endpoint"));
         report.Check(GStatic, "未知接口 404 而不是回退成首页",
             missingApi.Status == HttpStatusCode.NotFound && missingApi.ContentType?.Contains("json", StringComparison.OrdinalIgnoreCase) == true,
@@ -165,6 +174,32 @@ internal static class Checks
         report.Check(GAuth, "设置快照的根目录与配置一致",
             settingsRoot != null && SamePath(settingsRoot, share),
             share, settingsRoot ?? "(null)");
+
+        // 挂载：网页端设置抽屉里「名称=磁盘目录」一行一条，提交后就是这个形状。
+        // 这里验证"存了立刻能列、清掉立刻不可达"，因为界面靠的就是这两条语义。
+        const string GMount = "共享路径挂载";
+
+        var mountDir = Path.Combine(Path.GetTempPath(), "hfs-mount-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(mountDir);
+        await File.WriteAllTextAsync(Path.Combine(mountDir, "mount.txt"), "mounted");
+
+        var putMount = await SendAsync(client, JsonReq(HttpMethod.Put, "/api/settings",
+            new { virtualFolders = new[] { new { name = "docs", path = mountDir } } }, token));
+        report.Check(GMount, "保存挂载 200", putMount.Status == HttpStatusCode.OK,
+            "200", ((int)putMount.Status).ToString());
+
+        var mounted = await SendAsync(client, Req(HttpMethod.Get, "/api/filesystem/folder?path=/docs", token));
+        report.Check(GMount, "挂载名立即可列（无需重启）",
+            mounted.Status == HttpStatusCode.OK && mounted.Text.Contains("mount.txt", StringComparison.Ordinal),
+            "200 + mount.txt", ((int)mounted.Status).ToString());
+
+        var clearMount = await SendAsync(client, JsonReq(HttpMethod.Put, "/api/settings",
+            new { virtualFolders = Array.Empty<object>() }, token));
+        var afterClear = await SendAsync(client, Req(HttpMethod.Get, "/api/filesystem/folder?path=/docs", token));
+        report.Check(GMount, "清空挂载后不再可达",
+            clearMount.Status == HttpStatusCode.OK && afterClear.Status == HttpStatusCode.NotFound,
+            "200 + 404", ((int)clearMount.Status) + " + " + ((int)afterClear.Status));
+        Directory.Delete(mountDir, true);
 
         var transfers = await SendAsync(client, Req(HttpMethod.Get, "/api/transfers", token));
         report.Check(GAuth, "传输快照可读", transfers.Status == HttpStatusCode.OK
