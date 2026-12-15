@@ -903,6 +903,21 @@
 
             scroll.scrollTop = Math.max(0, line * LINE_HEIGHT - scroll.clientHeight / 2);
             render(true);
+
+            // 一行几千像素的日志横向也能滚出视口：只跳纵向的话，计数变了、
+            // 命中词却还在右边看不见，看起来就像"搜到了但没高亮"。
+            var lineEl = line >= state.start && line < state.end
+                ? windowEl.children[line - state.start] : null;
+            var mark = lineEl ? lineEl.querySelector('mark') : null;
+            if (mark) {
+                var mr = mark.getBoundingClientRect();
+                var sr = scroll.getBoundingClientRect();
+                // 只有命中真的在可视宽度之外才横向挪：短行搜索不该每次都莫名右移一截
+                if (mr.left < sr.left || mr.right > sr.right) {
+                    scroll.scrollLeft += mr.left - sr.left - (scroll.clientWidth - mr.width) / 2;
+                }
+            }
+
             updateSearchInfo();
         }
 
