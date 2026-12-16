@@ -5,6 +5,7 @@ using System.Linq;
 using System.Reflection;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
+using System.Text;
 using System.Text.Json;
 using System.Threading.Tasks;
 using HFS.Bootstrapper.Security;
@@ -30,16 +31,12 @@ namespace HFS.Bootstrapper.Controllers
     public class SettingsController : ControllerBase
     {
         private readonly SettingsService _settings;
-        private readonly HfsOptions _options;
         private readonly ServerRuntime _runtime;
-        private readonly AuditLog _audit;
 
-        public SettingsController(SettingsService settings, HfsOptions options, ServerRuntime runtime, AuditLog audit)
+        public SettingsController(SettingsService settings, ServerRuntime runtime)
         {
             _settings = settings;
-            _options = options;
             _runtime = runtime;
-            _audit = audit;
         }
 
         private string Actor => User.Identity?.Name ?? "unknown";
@@ -167,17 +164,10 @@ namespace HFS.Bootstrapper.Controllers
                 return BadRequest(new { title = "证书无法保存：" + e.Message, status = 400 });
             }
 
-            _options.CertificatePath = target;
-            _options.CertificatePassword = string.IsNullOrEmpty(password) ? null : password;
-            if (!_options.HttpsEnabled) _options.HttpsEnabled = true;
-
-            _runtime.MarkPendingRestart("certificatePath", "httpsMode");
-
-            // 证书属于"数据设置"：只有用户开了保存开关才落盘，否则下次启动回到旧证书
-            var saved = _settings.PersistDataSettings();
-
-            _audit.Write("certificate.upload", Actor, ClientIp,
-                detail: probe.Subject + " | " + probe.NotAfter.ToString("yyyy-MM-dd") + (saved ? " | saved" : " | not-saved"));
+            // 通过 SettingsService 统一应用：待重启登记、保存开关与审计都由 SettingsUpdater 负责，
+            // 控制器不再自己改 options 字段绕过统一通道
+            var saved = _settings.ApplyUploadedCertificate(
+                target, password, probe.Subject + " | " + probe.NotAfter.ToString("yyyy-MM-dd"), Actor, ClientIp);
 
             var response = new
             {
@@ -231,18 +221,67 @@ namespace HFS.Bootstrapper.Controllers
             return Ok(new { file, entries });
         }
 
+        /// <summary>
+        /// 从文件末尾按块回读，只解析最后 <paramref name="count"/> 行。
+        /// 审计日志可以很大，顺序扫全文件会让“看最近 100 条”随日志增长越来越慢。
+        /// </summary>
         private static List<string> ReadTail(string file, int count)
         {
-            using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-            using var reader = new StreamReader(stream);
+            const int blockSize = 64 * 1024;
+            if (count <= 0) return new List<string>();
 
-            var ring = new Queue<string>(count);
-            while (reader.ReadLine() is { } line)
+            using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            var length = stream.Length;
+            if (length == 0) return new List<string>();
+
+            var chunks = new List<byte[]>();
+            var position = length;
+            var newlines = 0;
+
+            // 多要一个换行：保证最后 count 行都完整，缓冲开头那半行会被切掉
+            while (position > 0 && newlines < count + 1)
             {
-                if (ring.Count == count) ring.Dequeue();
-                ring.Enqueue(line);
+                var size = (int)Math.Min(blockSize, position);
+                position -= size;
+                var buffer = new byte[size];
+                stream.Seek(position, SeekOrigin.Begin);
+
+                var read = 0;
+                while (read < size)
+                {
+                    var n = stream.Read(buffer, read, size - read);
+                    if (n <= 0) break;
+                    read += n;
+                }
+                if (read < size) Array.Resize(ref buffer, read);
+
+                for (var i = 0; i < read; i++)
+                {
+                    if (buffer[i] == (byte)'\n') newlines++;
+                }
+                chunks.Add(buffer);
             }
-            return ring.ToList();
+
+            var total = 0;
+            foreach (var chunk in chunks) total += chunk.Length;
+            var joined = new byte[total];
+            var offset = 0;
+            for (var i = chunks.Count - 1; i >= 0; i--)
+            {
+                Buffer.BlockCopy(chunks[i], 0, joined, offset, chunks[i].Length);
+                offset += chunks[i].Length;
+            }
+
+            var lines = Encoding.UTF8.GetString(joined).Split('\n');
+            var result = new List<string>();
+            foreach (var raw in lines)
+            {
+                var line = raw.TrimEnd('\r');
+                if (line.Length > 0) result.Add(line);
+            }
+
+            if (result.Count > count) result.RemoveRange(0, result.Count - count);
+            return result;
         }
     }
 }

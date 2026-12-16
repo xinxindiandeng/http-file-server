@@ -23,7 +23,11 @@ namespace HFS.Bootstrapper.Settings
             _runtime = runtime;
         }
 
-        public List<string> Validate(UpdateSettingsRequest request)
+        /// <param name="rootOverride">
+        /// 本次请求同时要切换的共享根目录（已解析为绝对路径）。非 null 时相对挂载路径按它解析，
+        /// 与实际保存后重启生效的根保持同一答案。
+        /// </param>
+        public List<string> Validate(UpdateSettingsRequest request, string? rootOverride = null)
         {
             var problems = new List<string>();
 
@@ -46,6 +50,15 @@ namespace HFS.Bootstrapper.Settings
 
             if (request.HttpsMode is { } mode && mode is not ("off" or "both" or "https-only"))
                 problems.Add("HTTPS 模式只能是 off / both / https-only");
+
+            // 冲突组合不再“存下去但运行时忽略”：只有 both 模式才会装配跳转中间件，
+            // 显式要求开启跳转时必须先把模式选对（切走模式时保存会自动关掉跳转，不在这里拦）
+            if (request.UseHttpsRedirection == true)
+            {
+                var effectiveMode = request.HttpsMode ?? SettingsSnapshotReader.HttpsModeOf(_options);
+                if (effectiveMode != "both")
+                    problems.Add("HTTPS 跳转只在「HTTP + HTTPS」模式下生效；关闭 HTTPS 或仅 HTTPS 时请取消勾选跳转");
+            }
 
             if (request.TrustedProxies is { } proxies)
             {
@@ -145,7 +158,12 @@ namespace HFS.Bootstrapper.Settings
             if (request.RootPath is { } root && string.IsNullOrWhiteSpace(root))
                 problems.Add("共享目录不能为空");
 
-            ValidateVirtualFolders(request.VirtualFolders, problems);
+            ValidateVirtualFolders(request.VirtualFolders, problems, rootOverride);
+
+            // 只改根目录、没带挂载列表时：既有的相对挂载会跟着新根解析，
+            // 必须在落值前确认新根下真的有这些目录，否则保存"成功"、重启后挂载消失
+            if (request.VirtualFolders == null && rootOverride != null)
+                ValidateExistingMountsUnderRoot(rootOverride, problems);
 
             return problems;
         }
@@ -155,12 +173,13 @@ namespace HFS.Bootstrapper.Settings
         /// 两者都在这里挡掉，而不是交给 SetMounts 在运行期“跳过并告警”——
         /// 那种告警只出现在启动日志里，用户保存完看到“成功”，浏览器里却找不到目录。
         /// </summary>
-        private void ValidateVirtualFolders(List<VirtualFolderWriteDto>? folderList, List<string> problems)
+        private void ValidateVirtualFolders(
+            List<VirtualFolderWriteDto>? folderList, List<string> problems, string? rootOverride)
         {
             if (folderList == null) return;
 
             var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            var mountRoot = SettingsPaths.ResolveMountRoot(_runtime, _options);
+            var mountRoot = rootOverride ?? SettingsPaths.ResolveMountRoot(_runtime, _options);
 
             for (var i = 0; i < folderList.Count; i++)
             {
@@ -196,9 +215,25 @@ namespace HFS.Bootstrapper.Settings
                     continue;
                 }
 
-                var resolved = SettingsPaths.ResolveMountPath(_runtime, _options, physical);
+                var resolved = SettingsPaths.ResolveMountPathUnder(mountRoot, physical);
                 if (!Directory.Exists(resolved))
                     problems.Add("共享路径" + label + "指向的目录不存在：" + resolved);
+            }
+        }
+
+        private void ValidateExistingMountsUnderRoot(string newRoot, List<string> problems)
+        {
+            foreach (var folder in _options.VirtualFolders ?? new List<VirtualFolderOptions>())
+            {
+                var physical = (folder.Path ?? string.Empty).Trim();
+                if (physical.Length == 0 || Path.IsPathRooted(physical)) continue;
+
+                var resolved = SettingsPaths.ResolveMountPathUnder(newRoot, physical);
+                if (!Directory.Exists(resolved))
+                {
+                    problems.Add("共享路径「" + folder.Name + "」按新的共享目录解析为 " + resolved
+                        + "，但该目录不存在；请先把目录放到新位置，或把该路径改为绝对路径");
+                }
             }
         }
 

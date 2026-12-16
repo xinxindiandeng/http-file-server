@@ -176,6 +176,7 @@
             node.value = shown === undefined || shown === null ? '' : String(shown);
         });
 
+        syncHttpsMode();
         syncBindPick();
 
         // 挂载路径被移走（换盘、改目录名）时配置还在，提醒一句，别让用户以为挂载丢了
@@ -211,6 +212,20 @@
      * 反过来（让下拉当真实来源）会让手打的地址被下拉的旧选中项悄悄覆盖，
      * 而那种覆盖在界面上完全看不出来。
      */
+    /**
+     * 跳转只在「HTTP + HTTPS」模式下有意义：其它模式下取消勾选并禁用，
+     * 与服务端校验保持一致，不让用户提交一个会被忽略或拒绝的组合。
+     */
+    function syncHttpsMode() {
+        var modeNode = $('[data-patch="httpsMode"]');
+        var redirectNode = $('[data-patch="useHttpsRedirection"]');
+        if (!modeNode || !redirectNode) return;
+
+        var enabled = modeNode.value === 'both';
+        if (!enabled) redirectNode.checked = false;
+        redirectNode.disabled = !enabled;
+    }
+
     function syncBindPick() {
         var select = $('#setBindPick');
         var input = $('#setBind');
@@ -732,6 +747,9 @@
             syncBindPick();
         });
         $('#setBind').addEventListener('input', syncBindPick);
+
+        var httpsModeNode = $('[data-patch="httpsMode"]');
+        if (httpsModeNode) httpsModeNode.addEventListener('change', syncHttpsMode);
 
         $('#userAddBtn').addEventListener('click', function () {
             var box = $('#userList');

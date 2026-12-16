@@ -4,11 +4,13 @@ using System.IO;
 using System.Linq;
 using System.Security.Claims;
 using System.Text;
+using System.Text.Json;
 using System.Threading.Tasks;
 using HFS.Bootstrapper;
 using HFS.Bootstrapper.Controllers;
 using HFS.Bootstrapper.Plugins;
 using HFS.Bootstrapper.Security;
+using HFS.Bootstrapper.Settings;
 using HFS.Bootstrapper.Web;
 using HFS.Core;
 using HFS.Core.Dtos;
@@ -782,6 +784,211 @@ Section("ConfigController 权限裁剪");
         new Claim(ClaimTypes.Role, "Admin")
     }, "test")));
     Check("管理员能看到默认口令警告", FieldOf(adminConfig, "defaultPassword") is true);
+}
+
+// ---------------------------------------------------------------- 已记录限制的优化
+Section("设置更新：根目录/挂载解析与 HTTPS 跳转");
+{
+    var baseDir = Path.Combine(Path.GetTempPath(), "hfs-settings-" + Guid.NewGuid().ToString("N"));
+    Directory.CreateDirectory(baseDir);
+
+    SettingsService NewService(
+        string root, Action<HfsOptions>? configure,
+        out HfsOptions opts, out ServerRuntime runtime, out FileSystemService files)
+    {
+        var settingsFile = Path.Combine(baseDir, "settings-" + Guid.NewGuid().ToString("N") + ".json");
+        opts = new HfsOptions { RootPath = root, SettingsFile = settingsFile, SaveDataSettings = true };
+        configure?.Invoke(opts);
+        var accounts = new AccountStore(opts);
+        var store = new SettingsStore(opts);
+        runtime = new ServerRuntime
+        {
+            RootPath = root,
+            Urls = new[] { "http://localhost:8080" },
+            PublicUrls = new[] { "http://localhost:8080" },
+            SettingsFile = store.Path,
+            AuditDirectory = Path.Combine(baseDir, "logs")
+        };
+        files = new FileSystemService(root, opts.FollowSymlinks);
+        var audit = new AuditLog(opts, runtime.AuditDirectory);
+        return new SettingsService(opts, accounts, store, runtime, audit, null, null, files);
+    }
+
+    try
+    {
+        // 改根目录 + 既有相对挂载：按新根校验，并把相对路径固化到新根
+        var oldRoot = Path.Combine(baseDir, "old-root");
+        var newRoot = Path.Combine(baseDir, "new-root");
+        Directory.CreateDirectory(Path.Combine(oldRoot, "docs"));
+        Directory.CreateDirectory(Path.Combine(newRoot, "docs"));
+        File.WriteAllText(Path.Combine(newRoot, "docs", "new.txt"), "new\n");
+
+        var svc = NewService(oldRoot, o =>
+        {
+            o.VirtualFolders = new List<VirtualFolderOptions> { new() { Name = "docs", Path = "docs" } };
+        }, out var opts, out _, out var files);
+        files.SetMounts(opts.VirtualFolders.Select(v => new VirtualMount(v.Name, v.Path)));
+
+        var moved = svc.Update(new UpdateSettingsRequest { RootPath = newRoot }, "admin", "127.0.0.1");
+        var expectedMount = Path.GetFullPath(Path.Combine(newRoot, "docs"));
+        Check("改根目录时既有相对挂载按新根校验通过", moved.Ok, moved.Error);
+        Check("相对挂载固化为新根下的绝对路径",
+            opts.RootPath == Path.GetFullPath(newRoot)
+            && opts.VirtualFolders.Count == 1
+            && string.Equals(opts.VirtualFolders[0].Path, expectedMount, StringComparison.OrdinalIgnoreCase),
+            opts.VirtualFolders.FirstOrDefault()?.Path);
+        var mountOk = files.ResolveTarget("/docs/new.txt", out _, out var mountTarget)
+            && string.Equals(mountTarget, Path.GetFullPath(Path.Combine(newRoot, "docs", "new.txt")), StringComparison.OrdinalIgnoreCase);
+        Check("保存后挂载立即指向新根下的物理目录", mountOk, mountTarget);
+        Check("根目录列入待重启项", moved.RestartRequired.Contains("共享目录"), string.Join(",", moved.RestartRequired));
+
+        // 新根下没有该相对目录：必须在落值前拒绝，不能留下“根已换、挂载重启后消失”
+        var oldRoot2 = Path.Combine(baseDir, "old-root-2");
+        var missingNew = Path.Combine(baseDir, "missing-root");
+        Directory.CreateDirectory(Path.Combine(oldRoot2, "docs"));
+        var svc2 = NewService(oldRoot2, null, out var opts2, out _, out _);
+        var rejected = svc2.Update(new UpdateSettingsRequest
+        {
+            RootPath = missingNew,
+            VirtualFolders = new List<VirtualFolderWriteDto> { new() { Name = "docs", Path = "docs" } }
+        }, "admin", null);
+        Check("新根下没有相对挂载目录时拒绝保存",
+            !rejected.Ok && rejected.Error?.Contains("不存在", StringComparison.Ordinal) == true, rejected.Error);
+        Check("拒绝后不留下半套配置",
+            opts2.RootPath == Path.GetFullPath(oldRoot2) && opts2.VirtualFolders.Count == 0, opts2.RootPath);
+
+        // 同一次请求改根 + 相对挂载：同样按新根校验并保存绝对路径
+        var oldRoot3 = Path.Combine(baseDir, "old-root-3");
+        var newRoot3 = Path.Combine(baseDir, "new-root-3");
+        Directory.CreateDirectory(oldRoot3);
+        Directory.CreateDirectory(Path.Combine(newRoot3, "docs"));
+        var svc3 = NewService(oldRoot3, null, out var opts3, out _, out _);
+        var combined = svc3.Update(new UpdateSettingsRequest
+        {
+            RootPath = newRoot3,
+            VirtualFolders = new List<VirtualFolderWriteDto> { new() { Name = "extra", Path = "docs" } }
+        }, "admin", null);
+        Check("同一次请求改根+相对挂载按新根保存为绝对路径",
+            combined.Ok && opts3.VirtualFolders.Count == 1
+            && string.Equals(opts3.VirtualFolders[0].Path, Path.GetFullPath(Path.Combine(newRoot3, "docs")), StringComparison.OrdinalIgnoreCase),
+            combined.Error ?? string.Join(",", combined.Changed));
+
+        // 根目录已保存待重启（运行态仍是旧根），随后再保存相对挂载：仍按配置的新根校验与固化
+        var pendingOld = Path.Combine(baseDir, "pending-old");
+        var pendingNew = Path.Combine(baseDir, "pending-new");
+        Directory.CreateDirectory(pendingOld);
+        Directory.CreateDirectory(Path.Combine(pendingNew, "docs"));
+        var pendingSvc = NewService(pendingOld, null, out var pendingOpts, out var pendingRuntime, out _);
+        pendingOpts.RootPath = pendingNew;   // 模拟已保存新根、尚未重启
+        var afterPending = pendingSvc.Update(new UpdateSettingsRequest
+        {
+            VirtualFolders = new List<VirtualFolderWriteDto> { new() { Name = "extra", Path = "docs" } }
+        }, "admin", null);
+        Check("根目录待重启时相对挂载仍按配置的新根保存",
+            afterPending.Ok && pendingOpts.VirtualFolders.Count == 1
+            && string.Equals(pendingOpts.VirtualFolders[0].Path, Path.GetFullPath(Path.Combine(pendingNew, "docs")), StringComparison.OrdinalIgnoreCase),
+            afterPending.Error ?? pendingRuntime.RootPath);
+
+        // HTTPS 模式与跳转：冲突组合显式拒绝，切走模式时自动关闭跳转
+        var httpsRoot = Path.Combine(baseDir, "https-root");
+        Directory.CreateDirectory(httpsRoot);
+        var httpsSvc = NewService(httpsRoot, o =>
+        {
+            o.HttpsEnabled = true;
+            o.HttpsOnly = false;
+            o.UseHttpsRedirection = true;
+        }, out var httpsOpts, out _, out _);
+
+        var wrongOff = httpsSvc.Update(new UpdateSettingsRequest { HttpsMode = "off", UseHttpsRedirection = true }, "admin", null);
+        Check("关闭 HTTPS 时显式开启跳转被拒绝",
+            !wrongOff.Ok && wrongOff.Error?.Contains("HTTPS 跳转", StringComparison.Ordinal) == true, wrongOff.Error);
+        var wrongOnly = httpsSvc.Update(new UpdateSettingsRequest { HttpsMode = "https-only", UseHttpsRedirection = true }, "admin", null);
+        Check("仅 HTTPS 时显式开启跳转被拒绝",
+            !wrongOnly.Ok && wrongOnly.Error?.Contains("HTTPS 跳转", StringComparison.Ordinal) == true, wrongOnly.Error);
+        var switched = httpsSvc.Update(new UpdateSettingsRequest { HttpsMode = "https-only" }, "admin", null);
+        Check("切到仅 HTTPS 自动关闭跳转",
+            switched.Ok && httpsOpts.HttpsOnly && !httpsOpts.UseHttpsRedirection
+            && switched.Changed.Contains("httpsMode") && switched.Changed.Contains("useHttpsRedirection"),
+            string.Join(",", switched.Changed));
+        var backBoth = httpsSvc.Update(new UpdateSettingsRequest { HttpsMode = "both", UseHttpsRedirection = true }, "admin", null);
+        Check("Http+HTTPS 模式可开启跳转",
+            backBoth.Ok && httpsOpts.HttpsEnabled && !httpsOpts.HttpsOnly && httpsOpts.UseHttpsRedirection,
+            backBoth.Error ?? string.Join(",", backBoth.Changed));
+
+        // 证书上传走 SettingsUpdater 统一通道
+        var certRoot = Path.Combine(baseDir, "cert-root");
+        Directory.CreateDirectory(certRoot);
+        var certSvc = NewService(certRoot, o => { o.HttpsEnabled = false; o.SaveDataSettings = true; },
+            out var certOpts, out var certRuntime, out _);
+        var certPath = Path.Combine(baseDir, "hfs-cert-upload.pfx");
+        var certSaved = certSvc.ApplyUploadedCertificate(certPath, "secret", "CN=demo | 2030-01-01", "admin", "127.0.0.1");
+        Check("证书上传经统一通道生效并登记待重启",
+            certSaved && certOpts.CertificatePath == certPath && certOpts.CertificatePassword == "secret"
+            && certOpts.HttpsEnabled
+            && certRuntime.PendingRestart.Contains("certificatePath") && certRuntime.PendingRestart.Contains("httpsMode"),
+            string.Join(",", certRuntime.PendingRestart));
+        Check("证书设置按保存开关写入设置文件",
+            certSaved && File.Exists(certOpts.SettingsFile)
+            && File.ReadAllText(certOpts.SettingsFile).Contains("hfs-cert-upload.pfx", StringComparison.Ordinal),
+            certOpts.SettingsFile);
+
+        var certSvc2 = NewService(certRoot, o => { o.HttpsEnabled = false; o.SaveDataSettings = false; },
+            out var certOpts2, out var certRuntime2, out _);
+        var otherPath = Path.Combine(baseDir, "other.pfx");
+        var certSaved2 = certSvc2.ApplyUploadedCertificate(otherPath, "", "CN=demo2", "admin", null);
+        Check("关闭保存时证书上传仅本次生效",
+            !certSaved2 && certOpts2.CertificatePath == otherPath && certOpts2.CertificatePassword is null
+            && certOpts2.HttpsEnabled && certRuntime2.PendingRestart.Contains("certificatePath")
+            && !File.Exists(certOpts2.SettingsFile),
+            certOpts2.SettingsFile);
+
+        // 审计日志尾读：从文件末尾按块回读，大文件只解析尾部
+        var auditDir = Path.Combine(baseDir, "audit");
+        Directory.CreateDirectory(auditDir);
+        var tailController = new SettingsController(certSvc, new ServerRuntime { AuditDirectory = auditDir });
+        var auditFile = Path.Combine(auditDir, $"audit-{DateTime.Now:yyyyMMdd}.log");
+        var many = Enumerable.Range(0, 4000)
+            .Select(i => "{\"ts\":\"2026-12-16T12:00:00.000+08:00\",\"action\":\"line-" + i + "\",\"user\":\"u\",\"path\":\"/p\"}")
+            .ToArray();
+
+        List<JsonElement> Entries(IActionResult action)
+        {
+            var value = (action as OkObjectResult)?.Value;
+            var items = value?.GetType().GetProperty("entries")?.GetValue(value) as System.Collections.IEnumerable;
+            var list = new List<JsonElement>();
+            if (items != null)
+            {
+                foreach (var item in items)
+                {
+                    if (item is JsonElement element) list.Add(element);
+                }
+            }
+            return list;
+        }
+
+        File.WriteAllText(auditFile, string.Join("\r\n", many) + "\r\n", new UTF8Encoding(false));
+        var tail5 = Entries(tailController.Tail(5));
+        Check("审计尾读从大文件返回最后 5 条",
+            tail5.Count == 5 && tail5[^1].GetProperty("action").GetString() == "line-3999",
+            tail5.Count == 0 ? "0" : tail5[^1].GetProperty("action").GetString());
+        Check("尾读首条是倒数第 5 条",
+            tail5.Count == 5 && tail5[0].GetProperty("action").GetString() == "line-3995",
+            tail5.Count == 0 ? "0" : tail5[0].GetProperty("action").GetString());
+
+        File.WriteAllText(auditFile, string.Join("\n", many.Take(3)), new UTF8Encoding(false));
+        var tail2 = Entries(tailController.Tail(2));
+        Check("无末尾换行也能取到最后 2 条",
+            tail2.Count == 2 && tail2[0].GetProperty("action").GetString() == "line-1"
+            && tail2[1].GetProperty("action").GetString() == "line-2",
+            string.Join(",", tail2.Select(e => e.GetProperty("action").GetString())));
+        var tailAll = Entries(tailController.Tail(500));
+        Check("请求条数多于文件行数时返回全部", tailAll.Count == 3, tailAll.Count.ToString());
+    }
+    finally
+    {
+        try { Directory.Delete(baseDir, true); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+    }
 }
 
 Console.WriteLine();

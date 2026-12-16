@@ -46,18 +46,31 @@ namespace HFS.Bootstrapper.Settings
 
             var result = new SettingsResult();
 
-            var problems = _validator.Validate(request);
+            // 先解析候选根目录（纯路径计算，不碰磁盘）：校验相对挂载要用它作为解析根，
+            // 否则会出现“按旧根校验通过、重启后按新根挂载失败”
+            string? resolvedRoot = null;
+            if (request.RootPath is { } newRoot && !SettingsPaths.SamePath(newRoot, _options.RootPath))
+            {
+                try
+                {
+                    // 与启动期保持同一规则：相对路径基于数据目录，而不是进程当前工作目录
+                    resolvedRoot = Path.GetFullPath(Path.IsPathRooted(newRoot)
+                        ? newRoot
+                        : HfsPaths.Get(newRoot));
+                }
+                catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException)
+                {
+                    return SettingsResult.Fail("共享目录路径不合法：" + e.Message);
+                }
+            }
+
+            var problems = _validator.Validate(request, resolvedRoot);
             if (problems.Count > 0) return SettingsResult.Fail(string.Join("；", problems));
 
             // 可能失败的预检必须在任何字段落值之前完成：校验通过不代表路径/目录可用，
             // 而中途返回会留下“前几项已经生效但接口说保存失败”的半套配置。
-            string? resolvedRoot = null;
-            if (request.RootPath is { } newRoot && !SettingsPaths.SamePath(newRoot, _options.RootPath))
+            if (resolvedRoot != null)
             {
-                // 与启动期保持同一规则：相对路径基于数据目录，而不是进程当前工作目录
-                resolvedRoot = Path.GetFullPath(Path.IsPathRooted(newRoot)
-                    ? newRoot
-                    : HfsPaths.Get(newRoot));
                 if (File.Exists(resolvedRoot))
                 {
                     // 目录被指向一个文件：服务会因为“根目录不是目录”在每个请求上失败
@@ -94,28 +107,49 @@ namespace HFS.Bootstrapper.Settings
             if (resolvedRoot != null)
                 Track("rootPath", () => _options.RootPath = resolvedRoot);
 
+            // 挂载相对路径按本次生效的根解析，并固化成绝对路径：运行期的“保存即挂载”
+            // 与重启后的启动挂载读的是同一份物理路径，不会再因为换根而各解析一次
+            var mountRoot = resolvedRoot ?? SettingsPaths.ResolveMountRoot(_runtime, _options);
+            List<VirtualFolderOptions>? nextFolders = null;
             if (request.VirtualFolders is { } newFolders)
             {
-                var next = newFolders
+                nextFolders = newFolders
                     .Where(v => v != null)
-                    .Select(v => new VirtualFolderOptions { Name = v.Name.Trim(), Path = v.Path.Trim() })
+                    .Select(v => new VirtualFolderOptions
+                    {
+                        Name = v.Name.Trim(),
+                        Path = SettingsPaths.ResolveMountPathUnder(mountRoot, v.Path)
+                    })
                     .ToList();
+            }
+            else if (resolvedRoot != null && _options.VirtualFolders is { Count: > 0 })
+            {
+                nextFolders = _options.VirtualFolders
+                    .Select(v => new VirtualFolderOptions
+                    {
+                        Name = v.Name,
+                        Path = SettingsPaths.ResolveMountPathUnder(mountRoot, v.Path)
+                    })
+                    .ToList();
+            }
 
+            if (nextFolders != null)
+            {
                 var current = _options.VirtualFolders ?? new List<VirtualFolderOptions>();
-                var unchanged = current.Count == next.Count
-                    && current.Zip(next).All(pair =>
+                var unchanged = current.Count == nextFolders.Count
+                    && current.Zip(nextFolders).All(pair =>
                         string.Equals(pair.First.Name, pair.Second.Name, StringComparison.OrdinalIgnoreCase)
-                        && string.Equals(Path.GetFullPath(pair.First.Path), Path.GetFullPath(pair.Second.Path), StringComparison.OrdinalIgnoreCase));
+                        && SettingsPaths.SamePath(pair.First.Path, pair.Second.Path));
 
                 if (!unchanged)
                 {
                     Track("virtualFolders", () =>
                     {
-                        _options.VirtualFolders = next;
+                        _options.VirtualFolders = nextFolders;
 
                         // 挂载表是原子替换的，所以额外路径属于“保存即生效”，
                         // 不必进重启清单——改个共享目录还要重启服务，体验上说不通
-                        var mountProblems = _files?.SetMounts(next.Select(v => new VirtualMount(v.Name, v.Path)))
+                        var mountProblems = _files?.SetMounts(nextFolders.Select(v => new VirtualMount(v.Name, v.Path)))
                                             ?? Array.Empty<string>();
                         foreach (var problem in mountProblems) result.Warnings.Add(problem);
                     });
@@ -150,7 +184,14 @@ namespace HFS.Bootstrapper.Settings
                 {
                     _options.HttpsEnabled = newMode is "both" or "https-only";
                     _options.HttpsOnly = newMode == "https-only";
-                    if (newMode == "https-only") _options.UseHttpsRedirection = false;
+                    // off / https-only 下跳转没有意义：切走模式时一并关掉，
+                    // 不把“运行时会被忽略”的冲突值留在配置里
+                    if (newMode != "both" && _options.UseHttpsRedirection)
+                    {
+                        _options.UseHttpsRedirection = false;
+                        if (!result.Changed.Contains("useHttpsRedirection"))
+                            result.Changed.Add("useHttpsRedirection");
+                    }
                 });
 
                 // 模式没变就不算改动，避免“点保存就提示重启”
@@ -404,7 +445,32 @@ namespace HFS.Bootstrapper.Settings
         }
 
         /// <summary>
-        /// 把当前“数据”设置落盘。给那些直接改了 options 字段的路径用（例如证书上传）。
+        /// 证书上传成功后应用：与 <see cref="Update"/> 共用待重启登记、保存开关与审计，
+        /// 控制器不再自己改 options 字段绕过统一通道。
+        /// </summary>
+        /// <returns>是否真的写入了设置文件</returns>
+        public bool ApplyUploadedCertificate(
+            string certificatePath, string? password, string detail, string actor, string? ip)
+        {
+            var enabledNow = !_options.HttpsEnabled;
+            _options.CertificatePath = certificatePath;
+            _options.CertificatePassword = string.IsNullOrEmpty(password) ? null : password;
+            if (enabledNow) _options.HttpsEnabled = true;
+
+            _runtime.MarkPendingRestart("certificatePath");
+            if (enabledNow) _runtime.MarkPendingRestart("httpsMode");
+
+            // 证书属于“数据设置”：只有用户开了保存开关才落盘，否则下次启动回到旧证书
+            var saved = PersistDataSettings();
+
+            _audit.Write("certificate.upload", actor, ip,
+                detail: detail + (saved ? " | saved" : " | not-saved"));
+
+            return saved;
+        }
+
+        /// <summary>
+        /// 把当前“数据”设置落盘。
         /// 返回是否真的写了文件——没写时调用方要如实告诉用户“仅本次运行有效”。
         /// </summary>
         public bool PersistDataSettings()

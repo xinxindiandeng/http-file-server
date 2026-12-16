@@ -65,7 +65,7 @@
 | `src/HFS.Server` | 控制台入口：解析配置、启动宿主、打印摘要、退出码 |
 | `src/HFS.Desktop` | Avalonia 桌面客户端，进程内直接托管同一个宿主 |
 | `src/HFS.Plugins.Abstractions` | 插件契约（只依赖 `IServiceCollection` / `IApplicationBuilder`） |
-| `tests/HFS.Checks` | 零依赖断言程序，147 条断言覆盖文件名、权限、账号目录、监听地址解析、条件请求、上传会话、下载队列、目录可见性过滤、秒传、插件、虚拟主机、路径规范化等 |
+| `tests/HFS.Checks` | 零依赖断言程序，166 条断言覆盖文件名、权限、账号目录、监听地址解析、条件请求、上传会话、下载队列、目录可见性过滤、秒传、插件、虚拟主机、设置更新（根目录与挂载解析、HTTPS 跳转）、证书统一通道、审计尾读、路径规范化等 |
 
 ```
 HFS.slnx
@@ -175,7 +175,7 @@ HFS_Hfs__MaxConcurrentDownloads=16
 
 ```bash
 # 纯逻辑断言：文件名、权限、账号目录、监听地址、条件请求、上传会话恢复、秒传索引
-dotnet run --project tests/HFS.Checks            # 147 条断言，失败即退出码 1
+dotnet run --project tests/HFS.Checks            # 166 条断言，失败即退出码 1
 
 # 功能面断言：进程内起真实 Kestrel，真的走 HTTP
 dotnet run --project tests/HFS.Portability -- http

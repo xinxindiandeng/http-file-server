@@ -65,6 +65,11 @@ internal static class Checks
             missingApi.Status == HttpStatusCode.NotFound && missingApi.ContentType?.Contains("json", StringComparison.OrdinalIgnoreCase) == true,
             "404 + problem+json", $"{(int)missingApi.Status} / {missingApi.ContentType ?? "(null)"}");
 
+        var missingLib = await SendAsync(client, Req(HttpMethod.Get, "/lib/no-such-lib.js"));
+        report.Check(GStatic, "缺失的静态资源 404 而不是回退成首页",
+            missingLib.Status == HttpStatusCode.NotFound,
+            "404", $"{(int)missingLib.Status} / {missingLib.ContentType ?? "(null)"}");
+
         // ---------------------------------------------------------------- 目录与下载
         const string GRead = "只读";
 

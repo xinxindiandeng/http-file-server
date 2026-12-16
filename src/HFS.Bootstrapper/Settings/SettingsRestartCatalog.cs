@@ -36,11 +36,18 @@ namespace HFS.Bootstrapper.Settings
     /// <summary>共享目录相关路径解析。校验、快照、挂载必须用同一套规则。</summary>
     internal static class SettingsPaths
     {
-        /// <summary>当前生效的共享根目录（绝对路径）。运行期值优先于配置原文。</summary>
+        /// <summary>
+        /// 当前生效的共享根目录（绝对路径）。
+        /// <para>
+        /// 以配置里的 <c>options.RootPath</c> 为准：改根目录保存后运行期仍用旧根、重启才换新根，
+        /// 而挂在磁盘上的挂载路径（校验、Exists、保存）要对应“重启后真正生效的根”，
+        /// 否则先保存新根、下次再存相对挂载时仍会按旧根解析。为空时才回落到运行态值。
+        /// </para>
+        /// </summary>
         public static string ResolveMountRoot(ServerRuntime runtime, HfsOptions options)
         {
-            var root = runtime.RootPath;
-            if (string.IsNullOrWhiteSpace(root)) root = options.RootPath;
+            var root = options.RootPath;
+            if (string.IsNullOrWhiteSpace(root)) root = runtime.RootPath;
             try
             {
                 return Path.GetFullPath(root);
@@ -57,6 +64,14 @@ namespace HFS.Bootstrapper.Settings
         /// 否则“页面校验通过、运行时挂载失败”会变成一对永远对不上的判断。
         /// </summary>
         public static string ResolveMountPath(ServerRuntime runtime, HfsOptions options, string? path)
+            => ResolveMountPathUnder(ResolveMountRoot(runtime, options), path);
+
+        /// <summary>
+        /// 按显式给定的根目录解析共享路径（不读运行态）。
+        /// 校验同时改根目录的请求时，相对挂载必须按“新的根目录”解析——按旧根校验、
+        /// 重启后按新根挂载，正是两套答案对不上的根源。
+        /// </summary>
+        public static string ResolveMountPathUnder(string root, string? path)
         {
             var physical = (path ?? string.Empty).Trim();
             if (physical.Length == 0) return string.Empty;
@@ -65,7 +80,7 @@ namespace HFS.Bootstrapper.Settings
             {
                 return Path.IsPathRooted(physical)
                     ? Path.GetFullPath(physical)
-                    : Path.GetFullPath(Path.Combine(ResolveMountRoot(runtime, options), physical));
+                    : Path.GetFullPath(Path.Combine(root, physical));
             }
             catch (Exception e) when (e is IOException or ArgumentException or NotSupportedException)
             {

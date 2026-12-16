@@ -47,7 +47,12 @@ namespace HFS.Bootstrapper.Settings
         public SettingsResult ChangePassword(string username, ChangePasswordRequest request)
             => _accounts.ChangePassword(username, request);
 
-        /// <summary>把当前“数据”设置落盘（证书上传等直接改 options 的路径用）。</summary>
+        /// <summary>证书上传成功后应用：走与普通设置相同的落盘/待重启/审计通道。</summary>
+        public bool ApplyUploadedCertificate(
+            string certificatePath, string? password, string detail, string actor, string? ip)
+            => _updater.ApplyUploadedCertificate(certificatePath, password, detail, actor, ip);
+
+        /// <summary>把当前“数据”设置落盘。</summary>
         public bool PersistDataSettings() => _updater.PersistDataSettings();
 
         public static string HttpsModeOf(HfsOptions options) => SettingsSnapshotReader.HttpsModeOf(options);

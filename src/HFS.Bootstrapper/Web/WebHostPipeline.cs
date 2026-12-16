@@ -319,14 +319,23 @@ namespace HFS.Bootstrapper.Web
             var indexPath = Path.Combine(app.Environment.WebRootPath ?? AppContext.BaseDirectory, "index.html");
             app.MapFallback(async context =>
             {
-                if (context.Request.Path.StartsWithSegments("/api", StringComparison.OrdinalIgnoreCase))
+                var path = context.Request.Path;
+                var isApi = path.StartsWithSegments("/api", StringComparison.OrdinalIgnoreCase);
+
+                // 缺失的静态资源（/lib、/custom 或带扩展名的路径）必须回 404：
+                // 回 200 + index.html 会让浏览器把 HTML 当脚本解析，报错指向语法而不是“文件不存在”
+                var looksLikeAsset = path.StartsWithSegments("/lib", StringComparison.OrdinalIgnoreCase)
+                    || path.StartsWithSegments("/custom", StringComparison.OrdinalIgnoreCase)
+                    || Path.HasExtension(path.Value ?? string.Empty);
+
+                if (isApi || looksLikeAsset)
                 {
                     context.Response.StatusCode = StatusCodes.Status404NotFound;
                     context.Response.ContentType = "application/problem+json; charset=utf-8";
                     await context.Response.WriteAsJsonAsync(new
                     {
                         type = "about:blank",
-                        title = "接口不存在",
+                        title = isApi ? "接口不存在" : "资源不存在",
                         status = 404,
                         traceId = context.TraceIdentifier
                     });
