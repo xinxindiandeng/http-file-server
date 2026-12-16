@@ -151,12 +151,18 @@ namespace HFS.Bootstrapper.Controllers
             }
 
             var target = HfsPaths.Get("hfs-cert-upload.pfx");
+            var temp = target + "." + Environment.ProcessId + "-" + Guid.NewGuid().ToString("N")[..8] + ".tmp";
             try
             {
-                await System.IO.File.WriteAllBytesAsync(target, bytes, HttpContext.RequestAborted);
+                // 先写唯一临时文件再原子替换：直接覆盖固定目标时，写到一半失败会把
+                // 原本可用的证书截成半个文件，下次启动只能回落到纯 HTTP
+                await System.IO.File.WriteAllBytesAsync(temp, bytes, HttpContext.RequestAborted);
+                System.IO.File.Move(temp, target, overwrite: true);
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {
+                try { if (System.IO.File.Exists(temp)) System.IO.File.Delete(temp); }
+                catch (Exception cleanup) when (cleanup is IOException or UnauthorizedAccessException) { }
                 probe.Dispose();
                 return BadRequest(new { title = "证书无法保存：" + e.Message, status = 400 });
             }

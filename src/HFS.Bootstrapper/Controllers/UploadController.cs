@@ -153,8 +153,9 @@ namespace HFS.Bootstrapper.Controllers
                 _index.Remember(fingerprint, size, targetPath);
                 return InstantResult(targetPath, size);
             }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException)
             {
+                // 目标同名目录、来源文件被占用等：退回普通上传，而不是把一个 500 丢给客户端
                 TryDelete(temp);
                 return null;
             }
@@ -199,9 +200,18 @@ namespace HFS.Bootstrapper.Controllers
             }
 
             // 已收到的部分也要计入上限，否则"每次分片都小于上限"就能拼出任意大的文件
-            var remaining = _options.MaxUploadBytes > 0
-                ? _options.MaxUploadBytes - offset
-                : 0;
+            var limit = _options.MaxUploadBytes;
+            var remaining = 0L;
+            if (limit > 0)
+            {
+                // 会话已经超过上限（例如管理员事后调小了上限）：直接拒绝，避免 remaining 变负后
+                // 被 CopyAsync 当成"不限"继续写盘
+                if (offset >= limit)
+                    return StatusCode(StatusCodes.Status413PayloadTooLarge,
+                        new { title = "文件超过允许的大小上限", status = 413, limit });
+
+                remaining = limit - offset;
+            }
 
             // 并发池：限额满了排队而不是直接断连接；排队超时/队列满才回 503
             var (status, ticket, retryAfter) = await _scheduler.AcquireAsync(
@@ -277,7 +287,13 @@ namespace HFS.Bootstrapper.Controllers
             }
             catch (InvalidOperationException e)
             {
+                // 长度不符 / 目标同名目录：提交失败时会话仍保留，客户端可重试或取消
                 return Conflict(new { title = e.Message, status = 409 });
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                // 不把内部路径放进响应：只说"提交失败"，让客户端重试
+                return Conflict(new { title = "提交失败，请稍后重试（目标文件被占用或不可写）", status = 409 });
             }
         }
 

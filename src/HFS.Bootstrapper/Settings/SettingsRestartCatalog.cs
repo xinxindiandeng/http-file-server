@@ -84,5 +84,48 @@ namespace HFS.Bootstrapper.Settings
                 return string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
             }
         }
+
+        /// <summary>
+        /// 规范化"对外访问域名"：允许整条链接（`https://hfs.example.com`）只取主机名，
+        /// 但明确拒绝带路径或参数（悄悄丢掉 /hfs 会让分享链接指向错误位置）。
+        /// 校验与保存共用这一份解析，避免"页面能存、展示却不是那个值"。
+        /// </summary>
+        public static bool TryNormalizePublicHost(string? raw, out string host, out string? error)
+        {
+            host = (raw ?? string.Empty).Trim();
+            error = null;
+            if (host.Length == 0) return true;
+
+            if (host.Contains("://", StringComparison.Ordinal))
+            {
+                if (!Uri.TryCreate(host, UriKind.Absolute, out var parsedHost))
+                {
+                    error = "对外访问域名格式不合法（示例：hfs.example.com 或 https://hfs.example.com）";
+                    return false;
+                }
+
+                if (parsedHost.AbsolutePath.Trim('/').Length > 0 || parsedHost.Query.Length > 0)
+                {
+                    error = "对外访问域名只填主机名，不要带路径或参数";
+                    return false;
+                }
+
+                host = parsedHost.Host;
+            }
+
+            if (host.Contains('/'))
+            {
+                error = "对外访问域名只填主机名，不要带路径";
+                return false;
+            }
+
+            if (host.Length > 0 && Uri.CheckHostName(host) == UriHostNameType.Unknown)
+            {
+                error = "对外访问域名格式不合法（示例：hfs.example.com 或 192.168.1.10）";
+                return false;
+            }
+
+            return true;
+        }
     }
 }

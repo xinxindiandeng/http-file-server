@@ -35,6 +35,11 @@ namespace HFS.Bootstrapper.Controllers
             var version = typeof(ConfigController).Assembly
                 .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
 
+            // 三个“安全事实”只对管理员如实下发：它们会直接告诉匿名访问者
+            // “出厂口令还能用 / 匿名可写”，等于给攻击者做侦察。前端的安全提示条也只对管理员展示，
+            // 登录成功后网页会重新拉一次配置（HFS.loadConfig）。
+            var isAdmin = User.IsInRole("Admin");
+
             return Ok(new
             {
                 version = string.IsNullOrWhiteSpace(version) ? "dev" : version,
@@ -57,10 +62,10 @@ namespace HFS.Bootstrapper.Controllers
                 // 只输出布尔与枚举，不涉及任何路径、账号或密钥。
                 httpsActive = _runtime.HttpsActive,
                 httpsMode = Settings.SettingsService.HttpsModeOf(_options),
-                defaultPassword = _accounts.IsDefaultPassword,
-                plaintextPassword = _accounts.UsesPlaintextPassword,
+                defaultPassword = isAdmin && _accounts.IsDefaultPassword,
+                plaintextPassword = isAdmin && _accounts.UsesPlaintextPassword,
                 auditEnabled = _options.AuditEnabled,
-                anonymousWritable = _accounts.Anonymous.MaxAccess.HasFlag(Access.Write)
+                anonymousWritable = isAdmin && _accounts.Anonymous.MaxAccess.HasFlag(Access.Write)
             });
         }
     }

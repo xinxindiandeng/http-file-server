@@ -76,41 +76,15 @@ namespace HFS.Bootstrapper.Controllers
                 Descending = desc,
                 Page = page,
                 PageSize = pageSize,
-                Filter = filter
+                Filter = filter,
+                Visible = (virtualPath, isFolder) => account.CanSee(virtualPath, isFolder)
             };
 
+            // 权限裁剪在排序与分页之前完成（见 ListOptions.Visible）：
+            // Total 与页码只统计该账号看得到的条目，受限账号也能正常翻到后续页
             var result = await _files.ListAsync(path, options, cancellationToken);
             if (result == null) return NotFound(new { title = "目录不存在", status = 404 });
-            return Ok(Filter(result, account));
-        }
-
-        /// <summary>
-        /// 按账号过滤目录项：同一份磁盘内容，不同用户看到的清单不同。
-        /// <para>
-        /// ponytail: 过滤发生在分页之后，所以一页里被隐藏的项不会由后面的项补上。
-        /// 对受限账号来说单页密度会更低；要做"过滤后分页"得把权限判断下推到 FileSystemService，
-        /// 那是另一层改动，等真有大目录 + 细粒度权限的诉求再升级。
-        /// </para>
-        /// </summary>
-        private static FolderDto Filter(FolderDto folder, Account account)
-        {
-            if (account.IsAdmin) return folder;
-
-            var visible = folder.Children
-                .Where(child => account.CanSee(child.VirtualPath, child.IsFolder))
-                .ToList();
-
-            if (visible.Count == folder.Children.Count) return folder;
-
-            return new FolderDto
-            {
-                Name = folder.Name,
-                VirtualPath = folder.VirtualPath,
-                Children = visible,
-                Total = visible.Count,
-                Page = folder.Page,
-                PageSize = folder.PageSize
-            };
+            return Ok(result);
         }
 
         private static NodeSort ParseSort(string? sort) => sort?.Trim().ToLowerInvariant() switch

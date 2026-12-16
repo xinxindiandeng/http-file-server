@@ -5,6 +5,7 @@ using System.Linq;
 using System.Security.Claims;
 using System.Text;
 using System.Threading.Tasks;
+using HFS.Bootstrapper;
 using HFS.Bootstrapper.Controllers;
 using HFS.Bootstrapper.Plugins;
 using HFS.Bootstrapper.Security;
@@ -68,6 +69,36 @@ Check("不可浏览无关目录", !account.CanBrowse("/other"));
 Check("不可见不可读文件", !account.CanSee("/docs2/a.txt", false));
 Check("管理员全权限", new Account("admin", true, Array.Empty<PathRule>()).AccessFor("/x") == Access.All);
 
+// ---------------------------------------------------------------- 账号目录
+Section("AccountStore");
+{
+    var storeOptions = new HfsOptions
+    {
+        AdminUser = new AccountOptions { Username = "admin", Password = "secret-pw" },
+        Users = new List<AccountOptions>
+        {
+            new()
+            {
+                Username = "alice", Password = "alice-pw",
+                Permissions = new List<PathRuleOptions> { new() { Path = "/alice", Access = "read" } }
+            },
+            new()
+            {
+                Username = "ALICE", Password = "other-pw",
+                Permissions = new List<PathRuleOptions> { new() { Path = "/", Access = "all" } }
+            },
+        }
+    };
+    var accountStore = new AccountStore(storeOptions);
+    Check("管理员用户名忽略大小写", accountStore.Verify("ADMIN", "secret-pw")?.IsAdmin == true);
+    Check("管理员用户名忽略首尾空格", accountStore.Verify("  admin ", "secret-pw")?.IsAdmin == true);
+    Check("普通用户名忽略大小写", accountStore.Verify("Alice", "alice-pw")?.Username == "alice");
+    Check("同名用户只保留第一条",
+        accountStore.Accounts.Count(a => string.Equals(a.Username, "alice", StringComparison.OrdinalIgnoreCase)) == 1
+        && accountStore.Accounts.Count == 2, accountStore.Accounts.Count.ToString());
+    Check("重复用户后一条的口令不生效", accountStore.Verify("alice", "other-pw") is null);
+}
+
 // ---------------------------------------------------------------- 虚拟主机
 Section("VirtualHostRule");
 Check("精确匹配返回根目录",
@@ -90,6 +121,23 @@ Check("接受 https 绝对地址",
 Check("拒绝空地址", !DdnsUrl.TryNormalize("  ", out _, out var emptyError) && emptyError is not null);
 Check("拒绝 file:// 协议", !DdnsUrl.TryNormalize("file:///c:/windows/win.ini", out _, out _));
 Check("拒绝相对地址", !DdnsUrl.TryNormalize("dyn.example.com/update", out _, out _));
+
+// ---------------------------------------------------------------- 监听地址解析
+Section("BindAddressParser");
+Check("通配写法解析为所有接口",
+    BindAddressParser.TryParse("*", out var bindAny, out _) && bindAny.Kind == BindKind.Any);
+Check("0.0.0.0 解析为所有接口",
+    BindAddressParser.TryParse("0.0.0.0", out var bindAny4, out _) && bindAny4.Kind == BindKind.Any);
+Check("localhost 解析为回环",
+    BindAddressParser.TryParse("localhost", out var bindLoop, out _) && bindLoop.Kind == BindKind.Loopback);
+Check("IPv6 带方括号可解析",
+    BindAddressParser.TryParse("[::1]", out var bind6, out _)
+    && bind6.Kind == BindKind.Specific && bind6.Address!.Equals(System.Net.IPAddress.IPv6Loopback));
+Check("拒绝域名（提示去填对外域名）",
+    !BindAddressParser.TryParse("hfs.example.com", out _, out var domainError)
+    && domainError is not null && domainError.Contains("域名", StringComparison.Ordinal));
+Check("空白按通配处理",
+    BindAddressParser.TryParse("  ", out var bindBlank, out _) && bindBlank.Kind == BindKind.Any);
 
 // ---------------------------------------------------------------- 条件请求
 Section("ConditionalRequest");
@@ -191,6 +239,26 @@ try
     reopened.Cancel(resumed);
     Check("取消后会话消失", reopened.Find(session.Id, "alice") is null);
     Check("取消后临时文件被删除", !File.Exists(Path.Combine(root, Path.GetFileName(resumed.TempFile))));
+
+    // 提交失败（目标同名目录）时不能先把会话注销：否则 .part 变成无主临时文件，既不能重试也不能取消
+    var commitShare = Path.Combine(root, "commit-share");
+    Directory.CreateDirectory(commitShare);
+    Directory.CreateDirectory(Path.Combine(commitShare, "blocked.bin"));
+    var commitStore = new UploadSessionStore(root, 24);
+    var commitSession = commitStore.Start("/blocked.bin", 4, "alice");
+    await commitStore.AppendAsync(commitSession, 0, new MemoryStream(new byte[4]), 0, default);
+    var commitFiles = new FileSystemService(commitShare);
+    var commitFailed = false;
+    try { await commitStore.FinishAsync(commitSession, commitFiles, default); }
+    catch (InvalidOperationException) { commitFailed = true; }
+    Check("提交失败抛出可读异常", commitFailed);
+    Check("提交失败后会话仍可重试",
+        commitStore.Find(commitSession.Id, "alice") is not null && File.Exists(commitSession.TempFile));
+    Directory.Delete(Path.Combine(commitShare, "blocked.bin"));
+    await commitStore.FinishAsync(commitSession, commitFiles, default);
+    Check("排除障碍后提交成功并注销会话",
+        File.Exists(Path.Combine(commitShare, "blocked.bin"))
+        && commitStore.Find(commitSession.Id, "alice") is null);
 }
 finally
 {
@@ -230,6 +298,17 @@ Section("FolderListing");
         Check("重复斜杠被折叠", doubled?.Total == 3, doubled?.Total.ToString());
         var rejected = await fs.ListAsync("/a/../", new ListOptions(), default);
         Check(".. 段被拒绝", rejected is null);
+
+        var filtered = await fs.ListAsync("/", new ListOptions
+        {
+            Page = 1,
+            PageSize = 2,
+            Visible = (virtualPath, _) => virtualPath != "/a.txt"
+        }, default);
+        Check("可见性过滤在分页前执行",
+            filtered?.Total == 2 && filtered.Children.Count == 2, filtered?.Total.ToString());
+        Check("不可见项不出现在清单",
+            filtered is not null && filtered.Children.All(child => child.Name != "a.txt"));
     }
     finally
     {
@@ -259,6 +338,18 @@ Section("PluginHost");
     broken.LoadFromAssembly(typeof(BrokenPlugin).Assembly);
     broken.ConfigureServices(new ServiceCollection());
     Check("坏插件记错误而不抛出", broken.Plugins.Any(p => p.Name == BrokenPlugin.PluginName && p.Error is not null));
+
+    // 构造即失败的插件（无实例）与正常插件混在同一程序集：条目表不能错位，
+    // 否则后边的正常插件注册不了服务，甚至遍历 plugin 表时越界
+    Check("构造失败的插件记为实例化错误",
+        broken.Plugins.Any(p => p.Name == typeof(BadCtorPlugin).FullName && p.Error is not null
+            && p.Error.StartsWith("实例化失败", StringComparison.Ordinal)));
+    var mixedServices = new ServiceCollection();
+    broken.ConfigureServices(mixedServices);
+    Check("有坏插件时正常插件仍注册服务",
+        mixedServices.Any(d => d.ServiceType == typeof(DemoService)));
+    Check("正常插件的记录未被串入错误",
+        broken.Plugins.First(p => p.Name == DemoPlugin.PluginName).Error is null);
 }
 
 // ---------------------------------------------------------------- 地理防火墙
@@ -499,9 +590,11 @@ try
         return await FileFingerprint.ComputeAsync(stream, stream.Length, default);
     }
 
-    static UploadController NewUploadController(string share, string temp, UploadIndex index, string access)
+    static UploadController NewUploadController(
+        string share, string temp, UploadIndex index, string access,
+        UploadSessionStore? store = null, HfsOptions? options = null)
     {
-        var options = new HfsOptions
+        var effective = options ?? new HfsOptions
         {
             RootPath = share,
             Users = new List<AccountOptions>
@@ -518,14 +611,14 @@ try
         };
 
         var controller = new UploadController(
-            new UploadSessionStore(temp, 24),
+            store ?? new UploadSessionStore(temp, 24),
             new UploadScheduler(),
             index,
             new UploadJobQueue(index),
             new FileSystemService(share),
-            options,
-            new PermissionService(new AccountStore(options)),
-            new AuditLog(options, temp));
+            effective,
+            new PermissionService(new AccountStore(effective)),
+            new AuditLog(effective, temp));
 
         controller.ControllerContext = new ControllerContext
         {
@@ -621,10 +714,74 @@ try
             Fingerprint = print
         }, default);
     Check("大小不符不秒传", Field((sizeMiss as OkObjectResult)?.Value, "instant") is false);
+
+    // 已达上限后再追加：offset >= MaxUploadBytes 时 remaining 会变负，
+    // 旧逻辑把负数当成"不限"继续写；必须在读请求体之前就返回 413
+    var capStore = new UploadSessionStore(instantTemp, 24);
+    var capOptions = new HfsOptions
+    {
+        RootPath = instantShare,
+        MaxUploadBytes = 4,
+        Users = new List<AccountOptions>
+        {
+            new()
+            {
+                Username = "anonymous",
+                Permissions = new List<PathRuleOptions> { new() { Path = "/", Access = "read,write" } }
+            }
+        }
+    };
+    var capped = NewUploadController(instantShare, instantTemp, NewIndex(instantTemp), "read,write", capStore, capOptions);
+    var capSession = capStore.Start("/cap.bin", 4, "anonymous");
+    await capStore.AppendAsync(capSession, 0, new MemoryStream(new byte[4]), 0, default);
+    capped.HttpContext.Request.Method = "PUT";
+    capped.HttpContext.Request.ContentType = "application/octet-stream";
+    capped.HttpContext.Request.Body = new MemoryStream(new byte[] { 1, 2, 3 });
+    var over = await capped.Append(capSession.Id, 4, default);
+    Check("已达上限后追加返回 413 且不写入",
+        (over as ObjectResult)?.StatusCode == StatusCodes.Status413PayloadTooLarge
+        && capStore.CurrentLength(capSession) == 4,
+        (over as ObjectResult)?.StatusCode.ToString());
 }
 finally
 {
     try { Directory.Delete(instantRoot, true); } catch (IOException) { }
+}
+
+// ---------------------------------------------------------------- 对外配置接口的匿名裁剪
+Section("ConfigController 权限裁剪");
+{
+    static object? FieldOf(object? value, string name) =>
+        value?.GetType().GetProperty(name)?.GetValue(value);
+
+    var configOptions = new HfsOptions
+    {
+        AdminUser = new AccountOptions { Username = "admin", Password = "admin" },
+        AllowAnonymousRead = true
+    };
+    var configAccounts = new AccountStore(configOptions);
+    var configController = new ConfigController(configOptions, configAccounts, new ServerRuntime());
+
+    static object? ConfigOf(ConfigController controller, ClaimsPrincipal user)
+    {
+        controller.ControllerContext = new ControllerContext
+        {
+            HttpContext = new DefaultHttpContext { User = user }
+        };
+        return (controller.Get() as OkObjectResult)?.Value;
+    }
+
+    var anonymousConfig = ConfigOf(configController, new ClaimsPrincipal(new ClaimsIdentity()));
+    Check("匿名时不暴露默认口令事实",
+        FieldOf(anonymousConfig, "defaultPassword") is false, FieldOf(anonymousConfig, "defaultPassword")?.ToString());
+    Check("匿名时仍返回管理员是否已配置", FieldOf(anonymousConfig, "adminConfigured") is true);
+
+    var adminConfig = ConfigOf(configController, new ClaimsPrincipal(new ClaimsIdentity(new[]
+    {
+        new Claim(ClaimTypes.Name, "admin"),
+        new Claim(ClaimTypes.Role, "Admin")
+    }, "test")));
+    Check("管理员能看到默认口令警告", FieldOf(adminConfig, "defaultPassword") is true);
 }
 
 Console.WriteLine();
@@ -669,5 +826,17 @@ public sealed class BrokenPlugin : IHfsPlugin
     public void ConfigureServices(IServiceCollection services, HfsPluginContext context)
         => throw new InvalidOperationException("故意失败");
 
+    public void Configure(IApplicationBuilder app, HfsPluginContext context) { }
+}
+
+/// <summary>构造函数就抛异常：没有插件实例可注册，用来验证宿主条目不会因此错位。</summary>
+public sealed class BadCtorPlugin : IHfsPlugin
+{
+    public BadCtorPlugin() => throw new InvalidOperationException("构造失败");
+
+    public string Name => "bad-ctor";
+    public string? Version => "0.1.0";
+
+    public void ConfigureServices(IServiceCollection services, HfsPluginContext context) { }
     public void Configure(IApplicationBuilder app, HfsPluginContext context) { }
 }

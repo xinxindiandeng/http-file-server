@@ -65,7 +65,7 @@
 | `src/HFS.Server` | 控制台入口：解析配置、启动宿主、打印摘要、退出码 |
 | `src/HFS.Desktop` | Avalonia 桌面客户端，进程内直接托管同一个宿主 |
 | `src/HFS.Plugins.Abstractions` | 插件契约（只依赖 `IServiceCollection` / `IApplicationBuilder`） |
-| `tests/HFS.Checks` | 零依赖断言程序，124 条断言覆盖文件名、权限、条件请求、上传会话、下载队列、秒传、虚拟主机、路径规范化等 |
+| `tests/HFS.Checks` | 零依赖断言程序，147 条断言覆盖文件名、权限、账号目录、监听地址解析、条件请求、上传会话、下载队列、目录可见性过滤、秒传、插件、虚拟主机、路径规范化等 |
 
 ```
 HFS.slnx
@@ -165,7 +165,7 @@ HFS_Hfs__MaxConcurrentDownloads=16
 | 写操作 | `POST /api/filesystem/mkdir`、`POST /api/filesystem/rename`、`POST /api/filesystem/move`、`POST /api/filesystem/upload`、`DELETE /api/filesystem` |
 | 分片上传 | `POST /api/upload/init`、`PUT /api/upload/{id}`、`POST /api/upload/{id}/complete`、`DELETE /api/upload/{id}`、`GET /api/upload/jobs` |
 | 设置 | `GET /api/settings`、`PUT /api/settings`、`PUT /api/settings/users`、`POST /api/settings/password`、`POST /api/settings/certificate`、`GET /api/settings/audit` |
-| 系统 | `GET /api/system/addresses`、`GET /api/system/plugins`、`GET /api/config` |
+| 系统 | `GET /api/config`（匿名可读，安全事实字段仅管理员返回）；`GET /api/system/addresses`、`GET /api/system/plugins`（需管理员） |
 | 传输 | `GET /api/transfers`、`GET /api/transfers/uploads`、`GET /api/transfers/stats`、`DELETE /api/transfers/{id}` |
 
 下载限流时返回 `503`，带 `Retry-After`，响应体里有 `reason`：
@@ -174,8 +174,8 @@ HFS_Hfs__MaxConcurrentDownloads=16
 ## 测试
 
 ```bash
-# 纯逻辑断言：文件名、权限、条件请求、上传会话恢复、秒传索引
-dotnet run --project tests/HFS.Checks            # 124 条断言，失败即退出码 1
+# 纯逻辑断言：文件名、权限、账号目录、监听地址、条件请求、上传会话恢复、秒传索引
+dotnet run --project tests/HFS.Checks            # 147 条断言，失败即退出码 1
 
 # 功能面断言：进程内起真实 Kestrel，真的走 HTTP
 dotnet run --project tests/HFS.Portability -- http

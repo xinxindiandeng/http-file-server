@@ -49,19 +49,16 @@ namespace HFS.Bootstrapper.Settings
             var problems = _validator.Validate(request);
             if (problems.Count > 0) return SettingsResult.Fail(string.Join("；", problems));
 
-            void Track(string key, Action apply)
-            {
-                apply();
-                result.Changed.Add(key);
-            }
-
+            // 可能失败的预检必须在任何字段落值之前完成：校验通过不代表路径/目录可用，
+            // 而中途返回会留下“前几项已经生效但接口说保存失败”的半套配置。
+            string? resolvedRoot = null;
             if (request.RootPath is { } newRoot && !SettingsPaths.SamePath(newRoot, _options.RootPath))
             {
                 // 与启动期保持同一规则：相对路径基于数据目录，而不是进程当前工作目录
-                var full = Path.GetFullPath(Path.IsPathRooted(newRoot)
+                resolvedRoot = Path.GetFullPath(Path.IsPathRooted(newRoot)
                     ? newRoot
                     : HfsPaths.Get(newRoot));
-                if (File.Exists(full))
+                if (File.Exists(resolvedRoot))
                 {
                     // 目录被指向一个文件：服务会因为“根目录不是目录”在每个请求上失败
                     return SettingsResult.Fail("共享目录指向了一个文件，请填写目录路径");
@@ -69,15 +66,33 @@ namespace HFS.Bootstrapper.Settings
 
                 try
                 {
-                    Directory.CreateDirectory(full);
+                    Directory.CreateDirectory(resolvedRoot);
                 }
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException or NotSupportedException)
                 {
                     return SettingsResult.Fail("无法创建共享目录：" + e.Message);
                 }
-
-                Track("rootPath", () => _options.RootPath = full);
             }
+
+            var publicHostChanged = false;
+            var normalizedPublicHost = string.Empty;
+            if (request.PublicHost is { } newHost)
+            {
+                if (!SettingsPaths.TryNormalizePublicHost(newHost, out normalizedPublicHost, out var publicHostError))
+                    return SettingsResult.Fail(publicHostError!);
+
+                publicHostChanged = !string.Equals(
+                    normalizedPublicHost, _options.PublicHost ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+            }
+
+            void Track(string key, Action apply)
+            {
+                apply();
+                result.Changed.Add(key);
+            }
+
+            if (resolvedRoot != null)
+                Track("rootPath", () => _options.RootPath = resolvedRoot);
 
             if (request.VirtualFolders is { } newFolders)
             {
@@ -112,19 +127,20 @@ namespace HFS.Bootstrapper.Settings
 
             if (request.BindAddress is { } newBind && !string.Equals(newBind.Trim(), _options.BindAddress, StringComparison.Ordinal))
             {
-                // 与启动期共用同一套解析：能保存的值必须是能监听的写法。
-                // 分开判断的话，用户会遇到“页面提示保存成功 → 重启后启动失败”这种最难查的组合
-                if (!BindAddressParser.TryParse(newBind, out _, out var bindError))
-                    return SettingsResult.Fail(bindError!);
-
+                // 校验与启动期共用 BindAddressParser（SettingsValidator 已跑过），
+                // 这里只做落值，不再维护第二份解析
                 Track("bindAddress", () => _options.BindAddress = newBind.Trim());
             }
 
-            if (request.PublicHost is { } newHost
-                && !string.Equals(newHost.Trim(), _options.PublicHost ?? string.Empty, StringComparison.OrdinalIgnoreCase))
+            if (publicHostChanged)
             {
-                var publicHostError = ApplyPublicHost(newHost, result);
-                if (publicHostError != null) return publicHostError;
+                _options.PublicHost = normalizedPublicHost;
+
+                // 域名只参与“地址展示与分享链接”的字符串拼接，一个 socket 都不碰，
+                // 所以它不该要求重启。立刻按同一套规则重算对外地址，
+                // 免得出现“概览已显示新域名、分享链接还是老 IP”。
+                _runtime.PublicUrls = HfsWebHost.ApplyPublicHost(_runtime.Urls, normalizedPublicHost);
+                result.Changed.Add("publicHost");
             }
 
             if (request.HttpsMode is { } newMode)
@@ -349,44 +365,6 @@ namespace HFS.Bootstrapper.Settings
                 detail: string.Join(",", result.Changed) + (saved ? " | saved" : " | not-saved"));
 
             return result;
-        }
-
-        private SettingsResult? ApplyPublicHost(string newHost, SettingsResult result)
-        {
-            var host = newHost.Trim();
-
-            // 允许连协议一起粘进来（用户从浏览器地址栏复制是常态），只取主机名
-            if (host.Contains("://", StringComparison.Ordinal))
-            {
-                if (!Uri.TryCreate(host, UriKind.Absolute, out var parsedHost))
-                    return SettingsResult.Fail("对外访问域名格式不合法（示例：hfs.example.com 或 https://hfs.example.com）");
-
-                // 粘整条链接很常见，但链接里的路径不能**悄悄丢掉**：
-                // 丢完显出来确实是主机名，用户却以为对外地址还带着 /hfs，
-                // 分享出去才发现路径没了。这里宁可当场拒绝。
-                if (parsedHost.AbsolutePath.Trim('/').Length > 0 || parsedHost.Query.Length > 0)
-                    return SettingsResult.Fail("对外访问域名只填主机名，不要带路径或参数");
-
-                host = parsedHost.Host;
-            }
-
-            if (host.Length > 0)
-            {
-                if (host.Contains('/'))
-                    return SettingsResult.Fail("对外访问域名只填主机名，不要带路径");
-
-                if (Uri.CheckHostName(host) == UriHostNameType.Unknown)
-                    return SettingsResult.Fail("对外访问域名格式不合法（示例：hfs.example.com 或 192.168.1.10）");
-            }
-
-            _options.PublicHost = host;
-
-            // 域名只参与“地址展示与分享链接”的字符串拼接，一个 socket 都不碰，
-            // 所以它不该要求重启。立刻按同一套规则重算对外地址，
-            // 免得出现“概览已显示新域名、分享链接还是老 IP”。
-            _runtime.PublicUrls = HfsWebHost.ApplyPublicHost(_runtime.Urls, host);
-            result.Changed.Add("publicHost");
-            return null;
         }
 
         /// <summary>

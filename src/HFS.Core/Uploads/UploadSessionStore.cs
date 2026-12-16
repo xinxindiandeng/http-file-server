@@ -145,11 +145,13 @@ namespace HFS.Core.Uploads
                 if (session.ExpectedSize > 0 && length != session.ExpectedSize)
                     throw new InvalidOperationException($"文件尚未传完（{length}/{session.ExpectedSize} 字节）");
 
+                // 先提交成功再注销会话：提交可能失败（目标同名目录、文件被占用、跨卷等）。
+                // 先注销会让 .part 变成无主临时文件，用户既不能重试 complete，也不能 cancel 删除它
+                await files.CommitUploadAsync(session.TargetPath, session.TempFile).ConfigureAwait(false);
+
                 session.Finished = true;
                 _sessions.TryRemove(session.Id, out _);
                 Persist();
-
-                await files.CommitUploadAsync(session.TargetPath, session.TempFile).ConfigureAwait(false);
             }
             finally
             {
@@ -240,9 +242,18 @@ namespace HFS.Core.Uploads
                         })
                         .ToList();
 
-                    var temp = _indexFile + ".tmp";
-                    File.WriteAllText(temp, JsonSerializer.Serialize(entries));
-                    File.Move(temp, _indexFile, overwrite: true);
+                    // 临时名带 PID + 随机后缀：即便有异常实例或并发写入者，也不会互相把对方的 .tmp 覆盖
+                    var temp = _indexFile + "." + Environment.ProcessId + "-" + Guid.NewGuid().ToString("N")[..8] + ".tmp";
+                    try
+                    {
+                        File.WriteAllText(temp, JsonSerializer.Serialize(entries));
+                        File.Move(temp, _indexFile, overwrite: true);
+                    }
+                    catch
+                    {
+                        TryDelete(temp);
+                        throw;
+                    }
                 }
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException or NotSupportedException)
                 {

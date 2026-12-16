@@ -36,6 +36,7 @@ namespace HFS.Core
             // 排序本身仍要全量数据，省不掉；省掉的是每个条目的对象与路径字符串分配。
             var entries = new List<Entry>(64);
             var descriptions = ReadDescriptions(fullPath);
+            var prefix = normalized == "/" ? "/" : normalized + "/";
 
             try
             {
@@ -54,6 +55,11 @@ namespace HFS.Core
                     if (filter != null && info.Name.IndexOf(filter, StringComparison.OrdinalIgnoreCase) < 0)
                         continue;
 
+                    // 权限过滤在排序/分页之前完成，Total 与页码都只描述调用方看得到的那部分
+                    if (options.Visible != null
+                        && !options.Visible(prefix + info.Name, info is DirectoryInfo))
+                        continue;
+
                     entries.Add(Entry.FromFileSystem(info));
                 }
             }
@@ -70,6 +76,7 @@ namespace HFS.Core
                 foreach (var pair in service.Mounts)
                 {
                     if (filter != null && pair.Key.IndexOf(filter, StringComparison.OrdinalIgnoreCase) < 0) continue;
+                    if (options.Visible != null && !options.Visible("/" + pair.Key, true)) continue;
 
                     DateTimeOffset? modified = null;
                     try { modified = new DirectoryInfo(pair.Value.RootPath).LastWriteTimeUtc; }

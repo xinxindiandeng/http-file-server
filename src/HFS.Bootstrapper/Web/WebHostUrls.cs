@@ -20,16 +20,17 @@ namespace HFS.Bootstrapper.Web
             if (urls is { Length: > 0 })
             {
                 builder.WebHost.UseUrls(urls);
-                // 显式 urls 没带证书，Kestrel 起不了 https 端点
-                return new HostUrls(urls, "全部接口", HttpsActive: false);
+                // 显式 urls 可能自带 https://（由 Kestrel 外围或默认证书配置兜底），
+                // 状态要如实反映实际协议；没有证书时 Kestrel 会在启动时直接报错，不会静默降级
+                return new HostUrls(urls, "全部接口", HasHttps(urls));
             }
 
             // 命令行 --urls 优先（Kestrel 默认行为）
             var fromArgs = builder.Configuration["urls"];
             if (!string.IsNullOrWhiteSpace(fromArgs))
             {
-                return new HostUrls(
-                    fromArgs.Split(';', StringSplitOptions.RemoveEmptyEntries), "全部接口", HttpsActive: false);
+                var parsed = fromArgs.Split(';', StringSplitOptions.RemoveEmptyEntries);
+                return new HostUrls(parsed, "全部接口", HasHttps(parsed));
             }
 
             var bindRaw = string.IsNullOrWhiteSpace(options.BindAddress) ? "*" : options.BindAddress.Trim();
@@ -88,6 +89,16 @@ namespace HFS.Bootstrapper.Web
                 listenHttp ? new[] { httpsUrl, http } : new[] { httpsUrl },
                 bindInfo.FamilyText,
                 HttpsActive: true);
+        }
+
+        private static bool HasHttps(string[] urls)
+        {
+            foreach (var url in urls)
+            {
+                if (url.TrimStart().StartsWith("https://", StringComparison.OrdinalIgnoreCase)) return true;
+            }
+
+            return false;
         }
 
         /// <summary>

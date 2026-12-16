@@ -111,13 +111,17 @@ namespace HFS.Bootstrapper.Security
             if (snap.Accounts.Count == 0) return null;
 
             var admin = snap.Accounts[0];
-            var isAdmin = PasswordHasher.FixedTimeEquals(username, admin.Username);
+            // 与普通用户路径一致：用户名先 Trim、忽略大小写。
+            // 早先这里用区分大小写的原始用户名比较，"ADMIN" 或带空格的管理员名能通过长度校验却登不进管理员，
+            // 而普通用户却忽略大小写——同一条规则出现两种结果。用户名不是秘密，固定时间比较留给口令。
+            var name = username.Trim();
+            var isAdmin = string.Equals(name, admin.Username, StringComparison.OrdinalIgnoreCase);
             var adminOk = snap.AdminSecret != null && PasswordHasher.Verify(password, snap.AdminSecret.Secret);
             if (isAdmin & adminOk) return admin;
 
             foreach (var account in snap.Accounts)
             {
-                if (!string.Equals(account.Username, username.Trim(), StringComparison.OrdinalIgnoreCase)) continue;
+                if (!string.Equals(account.Username, name, StringComparison.OrdinalIgnoreCase)) continue;
                 if (!snap.Secrets.TryGetValue(account.Username, out var entry)) continue;
                 if (PasswordHasher.Verify(password, entry.Secret)) return account;
             }
@@ -146,6 +150,10 @@ namespace HFS.Bootstrapper.Security
                 // 拿到一个比未登录更明确的身份——没有任何收益，只是多一条登入口。
                 if (string.Equals(name, "anonymous", StringComparison.OrdinalIgnoreCase)) continue;
                 if (string.Equals(name, adminName, StringComparison.OrdinalIgnoreCase)) continue;
+
+                // 配置里手写同名用户时只留第一条：同名两条会让 secrets 字典被后者覆盖，
+                // 于是"校验用后者的口令、规则却取前者的"——口令与权限对不上号
+                if (accounts.Any(a => string.Equals(a.Username, name, StringComparison.OrdinalIgnoreCase))) continue;
 
                 var rules = (user.Permissions ?? new List<PathRuleOptions>())
                     .Where(r => !string.IsNullOrWhiteSpace(r.Path))

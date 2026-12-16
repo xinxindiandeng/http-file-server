@@ -18,13 +18,16 @@ namespace HFS.Bootstrapper.Plugins
     /// 单个插件坏掉只记告警并跳过——插件是外部产物，不能成为"服务起不来"的原因。
     /// 加载/实例化/注册各阶段都单独兜异常，定位问题时能看到是哪一步失败。
     /// </para>
+    /// <para>
+    /// 条目与元数据放在同一个列表里：早先分两个列表各存一半，失败项只进元数据表，
+    /// 下标就会错位——后边的正常插件被跳过，错误还会记到别人头上（越界甚至让装配期抛异常）。
+    /// </para>
     /// </summary>
     public sealed class PluginHost
     {
         private readonly HfsOptions _options;
         private readonly Action<string> _warn;
-        private readonly List<IHfsPlugin> _plugins = new();
-        private readonly List<PluginInfo> _infos = new();
+        private readonly List<PluginEntry> _entries = new();
         private readonly List<AssemblyLoadContext> _contexts = new();
 
         public PluginHost(HfsOptions options, Action<string> warn)
@@ -38,7 +41,8 @@ namespace HFS.Bootstrapper.Plugins
         public string Directory { get; }
 
         /// <summary>已加载插件（含失败项），按名称排序</summary>
-        public IReadOnlyList<PluginInfo> Plugins => _infos;
+        public IReadOnlyList<PluginInfo> Plugins =>
+            _entries.Select(entry => entry.Info).OrderBy(info => info.Name, StringComparer.OrdinalIgnoreCase).ToList();
 
         /// <summary>扫描并加载插件目录。目录不存在时创建后返回，不算错误。</summary>
         public void Load()
@@ -69,17 +73,15 @@ namespace HFS.Bootstrapper.Plugins
                 }
                 catch (Exception e)
                 {
-                    _infos.Add(new PluginInfo
+                    _entries.Add(new PluginEntry(new PluginInfo
                     {
                         Name = System.IO.Path.GetFileNameWithoutExtension(file),
                         FileName = System.IO.Path.GetFileName(file),
                         Error = e.Message,
-                    });
+                    }, plugin: null));
                     _warn($"插件 {System.IO.Path.GetFileName(file)} 加载失败：{e.Message}");
                 }
             }
-
-            _infos.Sort((a, b) => string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase));
         }
 
         /// <summary>
@@ -109,12 +111,12 @@ namespace HFS.Bootstrapper.Plugins
                 catch (Exception e)
                 {
                     var inner = e.InnerException ?? e;
-                    _infos.Add(new PluginInfo
+                    _entries.Add(new PluginEntry(new PluginInfo
                     {
                         Name = type.FullName ?? type.Name,
                         FileName = System.IO.Path.GetFileName(assembly.Location),
                         Error = "实例化失败：" + inner.Message,
-                    });
+                    }, plugin: null));
                     _warn($"插件类型 {type.FullName} 实例化失败：{inner.Message}");
                     continue;
                 }
@@ -127,14 +129,13 @@ namespace HFS.Bootstrapper.Plugins
                 };
 
                 // 同名插件只留第一个：两个插件抢同一个名字，日志和接口里根本分不清谁是谁
-                if (_infos.Any(i => string.Equals(i.Name, info.Name, StringComparison.OrdinalIgnoreCase)))
+                if (_entries.Any(entry => string.Equals(entry.Info.Name, info.Name, StringComparison.OrdinalIgnoreCase)))
                 {
                     _warn($"忽略重复插件 {info.Name}（{info.FileName}）");
                     continue;
                 }
 
-                _plugins.Add(plugin);
-                _infos.Add(info);
+                _entries.Add(new PluginEntry(info, plugin));
             }
         }
 
@@ -147,16 +148,20 @@ namespace HFS.Bootstrapper.Plugins
                 PluginsDirectory = Directory,
             };
 
-            for (var i = 0; i < _plugins.Count; i++)
+            foreach (var entry in _entries)
             {
+                // 加载/实例化失败的条目没有插件实例，跳过而不是占一个位
+                if (entry.Plugin is null) continue;
+                if (entry.Info.Error is not null) continue;
+
                 try
                 {
-                    _plugins[i].ConfigureServices(services, context);
+                    entry.Plugin.ConfigureServices(services, context);
                 }
                 catch (Exception e)
                 {
-                    _infos[i].Error = "注册服务失败：" + e.Message;
-                    _warn($"插件 {_infos[i].Name} 注册服务失败：{e.Message}");
+                    entry.Info.Error = "注册服务失败：" + e.Message;
+                    _warn($"插件 {entry.Info.Name} 注册服务失败：{e.Message}");
                 }
             }
         }
@@ -171,18 +176,18 @@ namespace HFS.Bootstrapper.Plugins
                 Services = app.ApplicationServices,
             };
 
-            for (var i = 0; i < _plugins.Count; i++)
+            foreach (var entry in _entries)
             {
-                if (_infos[i].Error is not null) continue;
+                if (entry.Plugin is null || entry.Info.Error is not null) continue;
 
                 try
                 {
-                    _plugins[i].Configure(app, context);
+                    entry.Plugin.Configure(app, context);
                 }
                 catch (Exception e)
                 {
-                    _infos[i].Error = "挂载中间件失败：" + e.Message;
-                    _warn($"插件 {_infos[i].Name} 挂载中间件失败：{e.Message}");
+                    entry.Info.Error = "挂载中间件失败：" + e.Message;
+                    _warn($"插件 {entry.Info.Name} 挂载中间件失败：{e.Message}");
                 }
             }
         }
@@ -199,6 +204,20 @@ namespace HFS.Bootstrapper.Plugins
             }
 
             return HfsPaths.Get("plugins");
+        }
+
+        private sealed class PluginEntry
+        {
+            public PluginEntry(PluginInfo info, IHfsPlugin? plugin)
+            {
+                Info = info;
+                Plugin = plugin;
+            }
+
+            public PluginInfo Info { get; }
+
+            /// <summary>加载/实例化失败时为 null</summary>
+            public IHfsPlugin? Plugin { get; }
         }
 
         /// <summary>

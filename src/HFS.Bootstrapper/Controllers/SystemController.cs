@@ -22,7 +22,7 @@ namespace HFS.Bootstrapper.Controllers
     /// </summary>
     [ApiController]
     [Route("api/system")]
-    [Authorize]
+    [Authorize(Roles = "Admin")]
     public class SystemController : ControllerBase
     {
         private readonly HfsOptions _options;

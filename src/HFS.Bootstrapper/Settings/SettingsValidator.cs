@@ -33,6 +33,14 @@ namespace HFS.Bootstrapper.Settings
             if (request.BindAddress is { } bind && !IsValidBind(bind))
                 problems.Add("监听地址只能是 *、localhost 或一个合法 IP");
 
+            // PublicHost 也必须在落值前校验：它的解析原本在 SettingsUpdater 中途才做，
+            // 失败时前面几个字段已经改完——那正是本类要避免的"半套配置"
+            if (request.PublicHost is { } publicHost
+                && !SettingsPaths.TryNormalizePublicHost(publicHost, out _, out var publicHostError))
+            {
+                problems.Add(publicHostError!);
+            }
+
             if (request.HttpsPort is { } httpsPort && (httpsPort < 1 || httpsPort > 65535))
                 problems.Add("HTTPS 端口必须在 1–65535 之间");
 
@@ -194,11 +202,14 @@ namespace HFS.Bootstrapper.Settings
             }
         }
 
+        /// <summary>
+        /// 与启动期共用 <see cref="BindAddressParser"/>：两边各写一份判断，
+        /// 迟早出现"能保存但启动失败"（或反过来）的漂移。
+        /// </summary>
         public static bool IsValidBind(string bind)
         {
-            var value = bind.Trim();
-            if (value is "*" or "+" or "0.0.0.0" or "localhost" or "::") return true;
-            return IPAddress.TryParse(value, out _);
+            if (string.IsNullOrWhiteSpace(bind)) return false;
+            return BindAddressParser.TryParse(bind, out _, out _);
         }
 
         public static bool IsValidUsername(string name)

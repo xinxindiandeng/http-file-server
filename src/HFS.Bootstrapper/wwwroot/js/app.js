@@ -401,6 +401,9 @@
             state.isAdmin = !!result.isAdmin;
             state.rules = result.rules || '';
             state.access = parseAccess(result.access);
+            // 安全事实（默认口令 / 匿名可写 / 明文口令）只随管理员令牌下发：
+            // 匿名时读到的是 false，登录后必须重新拉一次配置，警告条才会出现
+            await loadConfig();
             refreshAuthUi();
             boot.Modal.getOrCreateInstance($('#loginModal')).hide();
             toast(state.access.write ? '登录成功，已获得写权限' : '登录成功（该账号为只读权限）', 'success');
@@ -427,6 +430,8 @@
             state.isAdmin = !!(me && me.isAdmin);
             state.rules = (me && me.rules) || '';
             state.access = parseAccess(me && me.access);
+            // 恢复管理员会话后同样要刷新配置，否则刷新页面后安全警告条会消失
+            await loadConfig();
         } catch (err) {
             if (err && err.status === 0) {
                 // 服务不可达 ≠ 令牌失效，贸然清掉会让用户重连后被迫重登
@@ -448,6 +453,7 @@
         state.access = parseAccess('read');
         refreshAuthUi();
         toast('已退出登录', 'secondary');
+        loadConfig();
         load();
     }
 

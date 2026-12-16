@@ -89,5 +89,13 @@ namespace HFS.Core.Dtos
 
         /// <summary>可选的名称过滤（服务端做，避免把 10 万条传到浏览器再过滤）</summary>
         public string? Filter { get; set; }
+
+        /// <summary>
+        /// 可选的可见性判断（虚拟路径、是否文件夹）。在排序与分页之前执行，
+        /// 因此 <see cref="FolderDto.Total"/> 与分页都是"过滤后"的结果——
+        /// 权限裁剪若留在拿到页数据之后，受限账号的 Total 会等于当前页可见数，第二页永远翻不到。
+        /// 由宿主层传入（Core 不依赖账号模型）；为 null 表示全部可见。
+        /// </summary>
+        public Func<string, bool, bool>? Visible { get; set; }
     }
 }
