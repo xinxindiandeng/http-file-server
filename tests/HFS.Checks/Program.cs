@@ -1134,6 +1134,98 @@ Section("设置更新：根目录/挂载解析与 HTTPS 跳转");
     }
 }
 
+// ---------------------------------------------------------------- 第三十二轮：密码哈希 / 登录锁定 / 上传提交
+Section("PasswordHasher / LoginThrottle / UploadCommit");
+{
+    var goodHash = PasswordHasher.Hash("s3cret-pass");
+    Check("正常哈希可校验", PasswordHasher.Verify("s3cret-pass", goodHash));
+    Check("错误口令被拒绝", !PasswordHasher.Verify("wrong-pass", goodHash));
+    Check("历史明文仍可校验", PasswordHasher.Verify("legacy-pw", "legacy-pw"));
+
+    var salt16 = Convert.ToBase64String(new byte[16] { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16 });
+    var digest32 = Convert.ToBase64String(new byte[32]);
+    Check("空摘要不会被当成匹配任意口令",
+        !PasswordHasher.Verify("anything", $"pbkdf2-sha256$210000${salt16}$"));
+    Check("摘要长度不足被拒绝",
+        !PasswordHasher.Verify("anything", $"pbkdf2-sha256$210000${salt16}${Convert.ToBase64String(new byte[16])}"));
+    Check("空盐被拒绝",
+        !PasswordHasher.Verify("anything", $"pbkdf2-sha256$210000$${digest32}"));
+    Check("非正迭代次数被拒绝",
+        !PasswordHasher.Verify("anything", $"pbkdf2-sha256$0${salt16}${digest32}"));
+}
+{
+    var throttleOptions = new HfsOptions { LoginLockoutEnabled = true, LoginLockoutThreshold = 3, LoginLockoutMinutes = 5 };
+    var throttle = new LoginThrottle(throttleOptions);
+    for (var i = 0; i < 3; i++) throttle.RecordFailure("victim", "10.0.0.9");
+    Check("达到阈值后账号+IP 被锁定且给出等待秒数",
+        !throttle.TryAcquire("victim", "10.0.0.9", out var retryAfter) && retryAfter > 0);
+
+    for (var i = 0; i < 6000; i++) throttle.RecordFailure("user" + i, "10.1." + (i / 200) + "." + (i % 200 + 1));
+    Check("大量不同账号/IP 的失败记录不超过容量上限",
+        throttle.TrackedEntries <= LoginThrottle.MaxTrackedEntries, throttle.TrackedEntries.ToString());
+    Check("大量新 key 之后已锁定的账号仍被锁", !throttle.TryAcquire("victim", "10.0.0.9", out _));
+    Check("未被锁定的新账号仍允许尝试", throttle.TryAcquire("fresh-user", "10.0.0.2", out _));
+}
+{
+    var commitRoot = Path.Combine(Path.GetTempPath(), "hfs-commit-" + Guid.NewGuid().ToString("N"));
+    var commitShareDir = Path.Combine(commitRoot, "share");
+    Directory.CreateDirectory(commitShareDir);
+    try
+    {
+        var commitFiles = new FileSystemService(commitShareDir);
+        var keep = Path.Combine(commitShareDir, "keep.txt");
+        File.WriteAllText(keep, "old-content");
+
+        var missingFailed = false;
+        try { await commitFiles.CommitUploadAsync("/keep.txt", Path.Combine(commitRoot, "missing.part")); }
+        catch (FileNotFoundException) { missingFailed = true; }
+        Check("临时文件缺失时提交抛 FileNotFoundException", missingFailed);
+        Check("提交失败不删除已有目标文件",
+            File.Exists(keep) && File.ReadAllText(keep) == "old-content",
+            File.Exists(keep) ? File.ReadAllText(keep) : "missing");
+
+        var uploadTemp = Path.Combine(commitRoot, "upload.part");
+        File.WriteAllText(uploadTemp, "new-content");
+        await commitFiles.CommitUploadAsync("/keep.txt", uploadTemp);
+        Check("提交覆盖已有目标且消费临时文件",
+            File.ReadAllText(keep) == "new-content" && !File.Exists(uploadTemp),
+            File.Exists(uploadTemp) ? "temp-remains" : File.ReadAllText(keep));
+    }
+    finally
+    {
+        try { Directory.Delete(commitRoot, true); } catch (IOException) { }
+    }
+}
+
+{
+    var indexDirRoot = Path.Combine(Path.GetTempPath(), "hfs-index-" + Guid.NewGuid().ToString("N"));
+    Directory.CreateDirectory(indexDirRoot);
+    var indexPath = Path.Combine(indexDirRoot, "upload-index.jsonl");
+    Directory.CreateDirectory(indexPath);   // 占成目录，让首次追加写失败
+    try
+    {
+        var index = new UploadIndex(indexPath);
+        var fingerprint = new string('a', 64);
+        index.Remember(fingerprint, 123, "/docs/a.bin");
+        Directory.Delete(indexPath);        // 故障解除，等定时刷新补写
+
+        var retried = false;
+        for (var i = 0; i < 40 && !retried; i++)
+        {
+            Thread.Sleep(100);
+            if (File.Exists(indexPath) && File.ReadAllText(indexPath).Contains(fingerprint)) retried = true;
+        }
+        Check("索引写盘失败后定时重试能补写", retried);
+    }
+    finally
+    {
+        try { if (Directory.Exists(indexPath)) Directory.Delete(indexPath, true); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        try { Directory.Delete(indexDirRoot, true); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+    }
+}
+
 Console.WriteLine();
 Console.WriteLine(failures == 0 ? "全部通过" : $"{failures} 项失败");
 return failures == 0 ? 0 : 1;

@@ -17,6 +17,7 @@ namespace HFS.Bootstrapper.Security
         private const int DefaultIterations = 210_000;   // OWASP 2023 对 PBKDF2-SHA256 的建议下限
         private const int SaltSize = 16;
         private const int HashSize = 32;
+        private const int MaxIterations = 5_000_000;
 
         public static string Hash(string password, int iterations = DefaultIterations)
         {
@@ -43,7 +44,9 @@ namespace HFS.Bootstrapper.Security
                 var parts = stored.Split('$');
                 if (parts.Length != 4) return false;
 
-                if (!int.TryParse(parts[1], out var iterations) || iterations <= 0) return false;
+                // 迭代次数设上限：配置被篡改时（如 2^31 次）不能把一次登录变成无限期的 CPU 占用
+                if (!int.TryParse(parts[1], out var iterations)
+                    || iterations <= 0 || iterations > MaxIterations) return false;
                 byte[] salt, expected;
                 try
                 {
@@ -55,8 +58,12 @@ namespace HFS.Bootstrapper.Security
                     return false;
                 }
 
+                // 盐与摘要长度必须与生成时一致。不能照搬 stored 里的长度去派生：
+                // 若 expected 为空，Pbkdf2 会派生出 0 字节并与空数组"恒等"，等于任意口令都能通过
+                if (salt.Length != SaltSize || expected.Length != HashSize) return false;
+
                 var actual = Rfc2898DeriveBytes.Pbkdf2(
-                    Encoding.UTF8.GetBytes(password), salt, iterations, HashAlgorithmName.SHA256, expected.Length);
+                    Encoding.UTF8.GetBytes(password), salt, iterations, HashAlgorithmName.SHA256, HashSize);
                 return CryptographicOperations.FixedTimeEquals(actual, expected);
             }
 

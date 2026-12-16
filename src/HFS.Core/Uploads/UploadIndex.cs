@@ -195,12 +195,14 @@ namespace HFS.Core.Uploads
 
                     // 追加模式：一行一条，O(1) 写入
                     var pending = new StringBuilder();
+                    var writtenKeys = new List<string>();
                     lock (_gate)
                     {
                         foreach (var (fingerprint, entry) in _entries)
                         {
                             if (entry.Written) continue;
                             entry.Written = true;
+                            writtenKeys.Add(fingerprint);
                             pending.Append(JsonSerializer.Serialize(new PersistedEntry
                             {
                                 Fingerprint = fingerprint,
@@ -211,7 +213,24 @@ namespace HFS.Core.Uploads
                         }
                     }
 
-                    if (pending.Length > 0) File.AppendAllText(_file, pending.ToString());
+                    if (pending.Length > 0)
+                    {
+                        try
+                        {
+                            File.AppendAllText(_file, pending.ToString());
+                        }
+                        catch (Exception e) when (e is IOException or UnauthorizedAccessException or NotSupportedException)
+                        {
+                            // 本次没写进盘：把已标记的条目退回"未写盘"，
+                            // 否则下次 Flush 会把它们当已落盘跳过，这几条索引永远补不回来
+                            lock (_gate)
+                            {
+                                foreach (var key in writtenKeys)
+                                    if (_entries.TryGetValue(key, out var entry)) entry.Written = false;
+                            }
+                            throw;
+                        }
+                    }
                 }
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException or NotSupportedException)
                 {

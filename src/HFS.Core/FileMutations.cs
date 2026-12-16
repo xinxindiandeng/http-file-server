@@ -97,11 +97,52 @@ namespace HFS.Core
             if (Directory.Exists(fullPath))
                 throw new InvalidOperationException("目标位置已存在同名文件夹");
 
-            if (File.Exists(fullPath))
-                File.Delete(fullPath);
+            // 源临时文件不在时先失败：绝不能先删旧目标再改名，
+            // 否则临时文件被清理/丢失时会把用户已有文件一并弄丢
+            if (!File.Exists(tempFile))
+                throw new FileNotFoundException("上传临时文件不存在", tempFile);
 
-            File.Move(tempFile, fullPath);
+            CommitReplace(tempFile, fullPath);
             return Task.CompletedTask;
+        }
+
+        /// <summary>
+        /// 用临时文件原子替换目标。同卷直接改名；跨卷（或改名返回 EXDEV/ERROR_NOT_SAME_DEVICE）
+        /// 先复制到目标同目录暂存文件再改名，任何一步失败都保留原目标。
+        /// </summary>
+        private static void CommitReplace(string tempFile, string fullPath)
+        {
+            var sameRoot = string.Equals(
+                Path.GetPathRoot(Path.GetFullPath(tempFile)),
+                Path.GetPathRoot(Path.GetFullPath(fullPath)),
+                StringComparison.OrdinalIgnoreCase);
+
+            if (sameRoot)
+            {
+                try
+                {
+                    File.Move(tempFile, fullPath, overwrite: true);
+                    return;
+                }
+                catch (IOException e) when ((e.HResult & 0xFFFF) is 17 or 18 && File.Exists(tempFile))
+                {
+                    // 17 = ERROR_NOT_SAME_DEVICE（Windows），18 = EXDEV（Unix 跨文件系统挂载）：落到复制路径
+                }
+            }
+
+            var staging = fullPath + ".hfs-commit-" + Guid.NewGuid().ToString("N")[..8] + ".tmp";
+            try
+            {
+                File.Copy(tempFile, staging, overwrite: true);
+                File.Move(staging, fullPath, overwrite: true);
+                try { File.Delete(tempFile); }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+            }
+            finally
+            {
+                try { if (File.Exists(staging)) File.Delete(staging); }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+            }
         }
 
         public static Task DeleteAsync(FileSystemService service, string path, CancellationToken cancellationToken)

@@ -343,9 +343,15 @@ namespace HFS.Desktop.Services
             var relative = virtualPath.Replace('/', Path.DirectorySeparatorChar).TrimStart(Path.DirectorySeparatorChar);
             var combined = Path.GetFullPath(Path.Combine(root, relative));
 
-            var prefix = root.EndsWith(Path.DirectorySeparatorChar) ? root : root + Path.DirectorySeparatorChar;
-            if (!combined.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+            // 用 GetRelativePath 做包含判断，而不是 StartsWith(OrdinalIgnoreCase)：
+            // Linux 区分大小写，前者会把 /root/A/x 误当成在 /root/a 内（写到目录外）
+            var inside = Path.GetRelativePath(root, combined);
+            if (inside == ".."
+                || inside.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal)
+                || Path.IsPathRooted(inside))
+            {
                 throw new InvalidOperationException("目标路径越界：" + virtualPath);
+            }
 
             return combined;
         }

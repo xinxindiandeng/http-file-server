@@ -28,8 +28,14 @@ namespace HFS.Bootstrapper.Security
         private readonly Dictionary<string, Entry> _map = new(StringComparer.OrdinalIgnoreCase);
         private readonly object _gate = new();
 
-        /// <summary>超过这个条目数就清理过期项，避免被"每次换个用户名"撑爆内存</summary>
-        private const int PruneThreshold = 4096;
+        /// <summary>最多跟踪的 (账号, IP) 条目数：防止换用户名/IP 的爆破把内存撑爆。</summary>
+        public const int MaxTrackedEntries = 4096;
+
+        /// <summary>当前跟踪的条目数（监控与自检用）</summary>
+        public int TrackedEntries
+        {
+            get { lock (_gate) return _map.Count; }
+        }
 
         private readonly HfsOptions _options;
 
@@ -74,10 +80,9 @@ namespace HFS.Bootstrapper.Security
 
             lock (_gate)
             {
-                if (_map.Count > PruneThreshold) Prune(now);
-
                 if (!_map.TryGetValue(key, out var entry))
                 {
+                    MakeRoom(now);
                     entry = new Entry();
                     _map[key] = entry;
                 }
@@ -114,6 +119,41 @@ namespace HFS.Bootstrapper.Security
                 foreach (var key in _map.Keys)
                     if (key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) stale.Add(key);
                 foreach (var key in stale) _map.Remove(key);
+            }
+        }
+
+        /// <summary>
+        /// 为新条目腾位置：条目数有硬上限。先清过期项，仍满则按批淘汰最久未失败的未锁定项；
+        /// 全被锁定时淘汰最快解锁的一项——保证内存有界，同时尽量不放过正在锁定期的账号。
+        /// </summary>
+        private void MakeRoom(DateTimeOffset now)
+        {
+            if (_map.Count < MaxTrackedEntries) return;
+
+            Prune(now);
+            if (_map.Count < MaxTrackedEntries) return;
+
+            // 一次淘汰到上限的 7/8，把排序开销摊到后续多次写入上
+            var target = MaxTrackedEntries - MaxTrackedEntries / 8;
+            var unlocked = new List<KeyValuePair<string, Entry>>();
+            foreach (var pair in _map)
+            {
+                if (pair.Value.LockedUntil <= now) unlocked.Add(pair);
+            }
+            unlocked.Sort((a, b) => a.Value.LastFailure.CompareTo(b.Value.LastFailure));
+            foreach (var pair in unlocked)
+            {
+                if (_map.Count <= target) break;
+                _map.Remove(pair.Key);
+            }
+
+            if (_map.Count < MaxTrackedEntries) return;
+            var locked = new List<KeyValuePair<string, Entry>>(_map);
+            locked.Sort((a, b) => a.Value.LockedUntil.CompareTo(b.Value.LockedUntil));
+            foreach (var pair in locked)
+            {
+                if (_map.Count < MaxTrackedEntries) break;
+                _map.Remove(pair.Key);
             }
         }
 

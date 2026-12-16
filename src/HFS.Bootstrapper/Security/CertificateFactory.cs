@@ -105,7 +105,19 @@ namespace HFS.Bootstrapper.Security
             {
                 var directory = Path.GetDirectoryName(path);
                 if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
-                File.WriteAllBytes(path, pfx);
+                // 写唯一临时文件再原子替换：崩溃留下的半截 PFX 下次启动会被当成损坏证书反复告警
+                var temp = path + "." + Environment.ProcessId + "-" + Guid.NewGuid().ToString("N")[..8] + ".tmp";
+                try
+                {
+                    File.WriteAllBytes(temp, pfx);
+                    File.Move(temp, path, overwrite: true);
+                }
+                catch
+                {
+                    try { if (File.Exists(temp)) File.Delete(temp); }
+                    catch (Exception cleanup) when (cleanup is IOException or UnauthorizedAccessException) { }
+                    throw;
+                }
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {

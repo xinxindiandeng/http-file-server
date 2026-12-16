@@ -43,6 +43,7 @@ namespace HFS.Desktop.Services
 
         public void Save()
         {
+            string? temp = null;
             try
             {
                 var json = JsonSerializer.Serialize(this, new JsonSerializerOptions
@@ -50,11 +51,24 @@ namespace HFS.Desktop.Services
                     WriteIndented = true,
                     Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
                 });
-                File.WriteAllText(FilePath, json);
+
+                // 先写唯一临时文件再改名：写到一半崩溃不会留下半截 JSON 把偏好清空
+                temp = FilePath + "." + Environment.ProcessId + "-" + Guid.NewGuid().ToString("N")[..8] + ".tmp";
+                File.WriteAllText(temp, json);
+                File.Move(temp, FilePath, overwrite: true);
+                temp = null;
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {
                 // 数据目录不可写（装在 Program Files）时静默失败：偏好本来就该是"尽力记住"
+            }
+            finally
+            {
+                if (temp != null)
+                {
+                    try { if (File.Exists(temp)) File.Delete(temp); }
+                    catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+                }
             }
         }
     }
