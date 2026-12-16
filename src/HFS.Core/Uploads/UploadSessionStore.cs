@@ -22,6 +22,15 @@ namespace HFS.Core.Uploads
         public long ExpectedOffset { get; }
     }
 
+    /// <summary>会话已被取消或已完成（例如 Find 拿到句柄之后、真正写盘之前被取消）。</summary>
+    public sealed class UploadSessionClosedException : Exception
+    {
+        public UploadSessionClosedException()
+            : base("上传会话已取消或已完成")
+        {
+        }
+    }
+
     /// <summary>
     /// 断点续传会话。
     /// <para>
@@ -102,6 +111,10 @@ namespace HFS.Core.Uploads
             await session.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
             {
+                // 等锁期间会话可能已被取消/提交：这里若继续 OpenOrCreate，会把已删的 .part 重新建出来，
+                // 留下一个不在会话表里、Sweep 也只会当作陌生孤儿延迟清理的临时文件
+                if (session.Finished) throw new UploadSessionClosedException();
+
                 var current = CurrentLength(session);
 
                 // 只接受"正好接在末尾"。允许回退会带来一个很隐蔽的后果：一个算错偏移的客户端
@@ -164,9 +177,26 @@ namespace HFS.Core.Uploads
         private void Cancel(Session? session, bool persist)
         {
             if (session == null) return;
+
+            // 先标记并摘表：之后到达的 Append（包括已拿到句柄、正在等锁的）进锁后看到 Finished 会直接拒绝
             session.Finished = true;
             _sessions.TryRemove(session.Id, out _);
-            TryDelete(session.TempFile);
+
+            // 与正在进行的 append 互斥：不持锁删 .part 时，append 里的 FileMode.OpenOrCreate 会把它重新建出来。
+            // 最多等 5 秒（单个分片的写入时长）；等不到就先尽力删，剩下的孤儿交给 Sweep 的 TTL 清理兜底，不阻塞调用方
+            var acquired = false;
+            try { acquired = session.Gate.Wait(TimeSpan.FromSeconds(5)); }
+            catch (ObjectDisposedException) { }
+
+            try
+            {
+                TryDelete(session.TempFile);
+            }
+            finally
+            {
+                if (acquired) session.Gate.Release();
+            }
+
             if (persist) Persist();
         }
 
@@ -354,7 +384,13 @@ namespace HFS.Core.Uploads
 
             public DateTimeOffset LastActive { get; private set; }
 
-            internal bool Finished { get; set; }
+            internal bool Finished
+            {
+                get => _finished;
+                set => _finished = value;
+            }
+
+            private volatile bool _finished;
 
             /// <summary>同一个会话同一时刻只允许一个分片在写（并发追加会互相覆盖）</summary>
             internal SemaphoreSlim Gate { get; } = new(1, 1);

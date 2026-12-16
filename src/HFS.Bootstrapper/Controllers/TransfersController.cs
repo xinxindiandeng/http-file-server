@@ -127,7 +127,7 @@ namespace HFS.Bootstrapper.Controllers
             });
         }
 
-        /// <summary>取消一个正在进行的下载</summary>
+        /// <summary>取消一个正在进行的下载。别人的传输一律 404（与上传任务一致），不泄露存在性</summary>
         [HttpDelete("{id}")]
         public IActionResult Cancel(string id)
         {
@@ -138,7 +138,7 @@ namespace HFS.Bootstrapper.Controllers
             if (!account.IsAdmin
                 && !string.Equals(ticket.User, account.Username, StringComparison.OrdinalIgnoreCase))
             {
-                return Forbid();
+                return NotFound(new { title = "该传输已结束或不存在", status = 404 });
             }
 
             _scheduler.TryCancel(id);

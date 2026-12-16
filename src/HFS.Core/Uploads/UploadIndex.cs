@@ -26,6 +26,7 @@ namespace HFS.Core.Uploads
 
         private readonly Dictionary<string, Entry> _entries = new(StringComparer.OrdinalIgnoreCase);
         private readonly object _gate = new();
+        private readonly object _ioGate = new();
         private readonly string _file;
         private readonly Timer? _flushTimer;
 
@@ -141,27 +142,66 @@ namespace HFS.Core.Uploads
         {
             if (_file.Length == 0) return;
 
-            lock (_gate)
+            // 落盘整体串行：定时器与多个上传同时走到这里时，压缩重写（写 tmp 再 rename）不能与
+            // 追加写（AppendAllText）交错——否则 rename 会覆盖掉另一线程刚追加的条目
+            lock (_ioGate)
             {
-                if (!_dirty) return;
-                _dirty = false;
-            }
-
-            try
-            {
-                var directory = Path.GetDirectoryName(_file);
-                if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
-
-                if (_compacting)
+                lock (_gate)
                 {
-                    lock (_gate) _compacting = false;
+                    if (!_dirty) return;
+                    _dirty = false;
+                }
 
-                    var lines = new StringBuilder();
+                try
+                {
+                    var directory = Path.GetDirectoryName(_file);
+                    if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
+
+                    if (_compacting)
+                    {
+                        lock (_gate) _compacting = false;
+
+                        var lines = new StringBuilder();
+                        lock (_gate)
+                        {
+                            foreach (var (fingerprint, entry) in _entries)
+                            {
+                                // 整表已经包含这条，标为已写盘：否则下次 Flush 会把它再追加一遍
+                                entry.Written = true;
+                                lines.Append(JsonSerializer.Serialize(new PersistedEntry
+                                {
+                                    Fingerprint = fingerprint,
+                                    Path = entry.Path,
+                                    Size = entry.Size,
+                                    Updated = entry.Updated,
+                                })).Append('\n');
+                            }
+                        }
+
+                        // 临时名带 PID + 随机后缀：多进程/并发实例共用一个索引文件时不会抢同一个 .tmp
+                        var temp = _file + "." + Environment.ProcessId + "-" + Guid.NewGuid().ToString("N")[..8] + ".tmp";
+                        try
+                        {
+                            File.WriteAllText(temp, lines.ToString());
+                            File.Move(temp, _file, overwrite: true);
+                        }
+                        catch
+                        {
+                            try { if (File.Exists(temp)) File.Delete(temp); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+                            throw;
+                        }
+                        return;
+                    }
+
+                    // 追加模式：一行一条，O(1) 写入
+                    var pending = new StringBuilder();
                     lock (_gate)
                     {
                         foreach (var (fingerprint, entry) in _entries)
                         {
-                            lines.Append(JsonSerializer.Serialize(new PersistedEntry
+                            if (entry.Written) continue;
+                            entry.Written = true;
+                            pending.Append(JsonSerializer.Serialize(new PersistedEntry
                             {
                                 Fingerprint = fingerprint,
                                 Path = entry.Path,
@@ -171,36 +211,13 @@ namespace HFS.Core.Uploads
                         }
                     }
 
-                    var temp = _file + ".tmp";
-                    File.WriteAllText(temp, lines.ToString());
-                    File.Move(temp, _file, overwrite: true);
-                    return;
+                    if (pending.Length > 0) File.AppendAllText(_file, pending.ToString());
                 }
-
-                // 追加模式：一行一条，O(1) 写入
-                var pending = new StringBuilder();
-                lock (_gate)
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException or NotSupportedException)
                 {
-                    foreach (var (fingerprint, entry) in _entries)
-                    {
-                        if (entry.Written) continue;
-                        entry.Written = true;
-                        pending.Append(JsonSerializer.Serialize(new PersistedEntry
-                        {
-                            Fingerprint = fingerprint,
-                            Path = entry.Path,
-                            Size = entry.Size,
-                            Updated = entry.Updated,
-                        })).Append('\n');
-                    }
+                    // 写失败下次再试；索引不是数据本身
+                    lock (_gate) _dirty = true;
                 }
-
-                if (pending.Length > 0) File.AppendAllText(_file, pending.ToString());
-            }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException or NotSupportedException)
-            {
-                // 写失败下次再试；索引不是数据本身
-                lock (_gate) _dirty = true;
             }
         }
 

@@ -423,10 +423,14 @@ namespace HFS.Bootstrapper.Settings
             }
         }
 
-        private bool PersistData(List<string> changed, bool flagChanged)
+        private bool PersistData(List<string> changed, bool dataFlagChanged)
         {
             var dataChanged = changed.Any(key => !string.Equals(key, "saveDataSettings", StringComparison.OrdinalIgnoreCase)
                                                  && !string.Equals(key, "saveUserSettings", StringComparison.OrdinalIgnoreCase));
+
+            // 任一保存开关变了都要记住（否则关掉“保存用户设置”后重启又自动变回打开，用户会以为开关坏了）
+            var anyFlagChanged = dataFlagChanged
+                || changed.Any(key => string.Equals(key, "saveUserSettings", StringComparison.OrdinalIgnoreCase));
 
             if (dataChanged && _options.SaveDataSettings)
             {
@@ -434,8 +438,8 @@ namespace HFS.Bootstrapper.Settings
                 return true;
             }
 
-            // 开关本身的取值要记住（否则用户永远关不掉“保存”），但数据不写
-            if (flagChanged)
+            // 只写开关本身，不把其它数据顺带落盘
+            if (anyFlagChanged)
             {
                 _store.SaveFlags();
                 return true;

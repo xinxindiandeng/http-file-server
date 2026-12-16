@@ -242,6 +242,10 @@ namespace HFS.Bootstrapper.Controllers
                 var length = await _store.AppendAsync(session, offset, body, remaining, cancellationToken);
                 return Ok(new { offset = length });
             }
+            catch (UploadSessionClosedException)
+            {
+                return NotFound(new { title = "上传会话不存在或已过期", status = 404 });
+            }
             catch (UploadOffsetMismatchException mismatch)
             {
                 return Conflict(new
@@ -284,6 +288,10 @@ namespace HFS.Bootstrapper.Controllers
                     size = length,
                     job = jobId
                 });
+            }
+            catch (UploadSessionClosedException)
+            {
+                return NotFound(new { title = "上传会话不存在或已过期", status = 404 });
             }
             catch (InvalidOperationException e)
             {

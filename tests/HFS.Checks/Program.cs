@@ -5,6 +5,7 @@ using System.Linq;
 using System.Security.Claims;
 using System.Text;
 using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
 using HFS.Bootstrapper;
 using HFS.Bootstrapper.Controllers;
@@ -261,6 +262,37 @@ try
     Check("排除障碍后提交成功并注销会话",
         File.Exists(Path.Combine(commitShare, "blocked.bin"))
         && commitStore.Find(commitSession.Id, "alice") is null);
+
+    // 取消与进行中的 append 抢同一会话：不持锁删 .part 会被 OpenOrCreate 重建出孤儿
+    var cancelStore = new UploadSessionStore(Path.Combine(root, "cancel-race"), 24);
+    var slowSession = cancelStore.Start("/slow.bin", 4, "alice");
+    var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    await using var slowStream = new GateStream(new byte[] { 1, 2, 3, 4 }, entered, release);
+    var slowAppend = cancelStore.AppendAsync(slowSession, 0, slowStream, 0, default);
+    await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+    var pendingCancel = Task.Run(() => cancelStore.Cancel(slowSession));
+    await Task.Delay(100);
+    Check("取消等待进行中的追加完成", !pendingCancel.IsCompleted && File.Exists(slowSession.TempFile));
+    release.SetResult();
+    await slowAppend.WaitAsync(TimeSpan.FromSeconds(5));
+    await pendingCancel.WaitAsync(TimeSpan.FromSeconds(5));
+    Check("追加结束后取消删除临时文件且会话消失",
+        cancelStore.Find(slowSession.Id, "alice") is null && !File.Exists(slowSession.TempFile));
+
+    // 已拿到句柄但还没进锁的 Append：取消后必须拒绝，而不是把删除的 .part 重新建出来
+    var stale = cancelStore.Start("/stale.bin", 3, "alice");
+    cancelStore.Cancel(stale);
+    var closedRejected = false;
+    try { await cancelStore.AppendAsync(stale, 0, new MemoryStream(new byte[] { 1, 2, 3 }), 0, default); }
+    catch (UploadSessionClosedException) { closedRejected = true; }
+    Check("取消后的会话拒绝追加且不重建 .part", closedRejected && !File.Exists(stale.TempFile));
+
+    // 已完成提交的会话同理：旧句柄的迟到分片不能再写一份孤儿文件
+    var finishedRejected = false;
+    try { await commitStore.AppendAsync(commitSession, 0, new MemoryStream(new byte[4]), 0, default); }
+    catch (UploadSessionClosedException) { finishedRejected = true; }
+    Check("已提交的会话拒绝迟到分片", finishedRejected);
 }
 finally
 {
@@ -528,6 +560,38 @@ try
     index.Forget(printA);
     Check("Forget 之后不再命中", !index.TryFind(printA, payload.Length, out _));
 
+    string HexOf(string seed) =>
+        Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(seed))).ToLowerInvariant();
+
+    // 压缩重写后条目必须标记为已写盘：否则下一次 Flush 会把整表再追加一遍，索引随重启/删除膨胀
+    var compactFile = Path.Combine(fpRoot, "compact-index.jsonl");
+    var compactIndex = new UploadIndex(compactFile);
+    compactIndex.Remember(printA, payload.Length, "/shared/a.bin");
+    compactIndex.Forget(printA);                       // 触发压缩重写
+    compactIndex.Remember(tinyPrint, tiny.Length, "/shared/tiny.bin");
+    var compactedLines = File.ReadAllLines(compactFile).Length;
+    compactIndex.Remember(HexOf("third"), 3, "/shared/third.bin");
+    Check("压缩重写后新条目只追加一行",
+        compactedLines == 1 && File.ReadAllLines(compactFile).Length == compactedLines + 1,
+        compactedLines + " -> " + File.ReadAllLines(compactFile).Length);
+
+    // 并发 Remember 与压缩同时发生：写盘必须串行，不能丢条目或留下 .tmp
+    var concurrentFile = Path.Combine(fpRoot, "concurrent-index.jsonl");
+    var concurrentIndex = new UploadIndex(concurrentFile);
+    var concurrentPrints = Enumerable.Range(0, 24).Select(i => HexOf("concurrent-" + i)).ToArray();
+    await Task.WhenAll(concurrentPrints.Select((print, i) => Task.Run(() =>
+    {
+        concurrentIndex.Remember(print, i + 1, "/shared/c" + i + ".bin");
+        if (i % 3 == 0) concurrentIndex.Forget(print);   // 故意让压缩重写与追加交错
+    })));
+    var concurrentReloaded = new UploadIndex(concurrentFile);
+    var keptPrints = concurrentPrints.Where((_, i) => i % 3 != 0).ToArray();
+    Check("并发写索引不丢条目",
+        keptPrints.All(p => concurrentReloaded.TryFind(p, Array.IndexOf(concurrentPrints, p) + 1, out _)),
+        keptPrints.Count(p => !concurrentReloaded.TryFind(p, Array.IndexOf(concurrentPrints, p) + 1, out _)).ToString());
+    Check("并发写索引不留下临时文件",
+        !Directory.EnumerateFiles(fpRoot, "concurrent-index.jsonl.*.tmp").Any());
+
     var jobIndex = new UploadIndex(Path.Combine(fpRoot, "jobs-index.jsonl"));
     using var queue = new UploadJobQueue(jobIndex);
     queue.Start();
@@ -786,6 +850,67 @@ Section("ConfigController 权限裁剪");
     Check("管理员能看到默认口令警告", FieldOf(adminConfig, "defaultPassword") is true);
 }
 
+// ---------------------------------------------------------------- 传输取消不泄露存在性
+Section("TransfersController 取消权限");
+{
+    using var downloadScheduler = new DownloadScheduler();
+    using var uploadScheduler = new UploadScheduler();
+    var transferOptions = new HfsOptions
+    {
+        Users = new List<AccountOptions>
+        {
+            new() { Username = "alice", Password = "alice-pw" },
+            new() { Username = "bob", Password = "bob-pw" }
+        }
+    };
+    var transferRoot = Path.Combine(Path.GetTempPath(), "hfs-transfer-" + Guid.NewGuid().ToString("N"));
+    Directory.CreateDirectory(transferRoot);
+    try
+    {
+        var controller = new TransfersController(
+            downloadScheduler, uploadScheduler,
+            new PermissionService(new AccountStore(transferOptions)),
+            new AuditLog(transferOptions, transferRoot));
+
+        var acquired = await downloadScheduler.AcquireAsync("alice", "/a.bin", 10, "127.0.0.1", default);
+        Check("下载槽位已分配", acquired.Status == AcquireStatus.Started && acquired.Ticket is not null);
+        var ticket = acquired.Ticket!;
+
+        ClaimsPrincipal PrincipalOf(string name) => new(new ClaimsIdentity(new[]
+        {
+            new Claim(ClaimTypes.Name, name),
+            new Claim(ClaimTypes.Role, "User")
+        }, "test"));
+
+        IActionResult CancelAs(string name)
+        {
+            controller.ControllerContext = new ControllerContext
+            {
+                HttpContext = new DefaultHttpContext { User = PrincipalOf(name) }
+            };
+            return controller.Cancel(ticket.Id);
+        }
+
+        var byBob = CancelAs("bob");
+        Check("他人取消返回 404 而不是 403",
+            (byBob as ObjectResult)?.StatusCode == StatusCodes.Status404NotFound,
+            (byBob as ObjectResult)?.StatusCode.ToString() ?? byBob.GetType().Name);
+        Check("他人取消不生效", ticket.State == "active");
+
+        var byAlice = CancelAs("alice");
+        Check("本人可以取消自己的传输", byAlice is OkObjectResult && ticket.State == "canceled");
+
+        ticket.Dispose();
+        var missing = CancelAs("bob");
+        Check("取消已结束的传输同样 404",
+            (missing as ObjectResult)?.StatusCode == StatusCodes.Status404NotFound);
+    }
+    finally
+    {
+        try { Directory.Delete(transferRoot, true); } catch (IOException) { }
+    }
+}
+
 // ---------------------------------------------------------------- 已记录限制的优化
 Section("设置更新：根目录/挂载解析与 HTTPS 跳转");
 {
@@ -816,6 +941,24 @@ Section("设置更新：根目录/挂载解析与 HTTPS 跳转");
 
     try
     {
+        // 只切换「保存用户设置」开关也必须落盘：否则重启后开关又回到默认值，用户以为关掉了
+        var flagRoot = Path.Combine(baseDir, "flag-root");
+        Directory.CreateDirectory(flagRoot);
+        var flagSvc = NewService(flagRoot, o => { o.SaveDataSettings = true; o.SaveUserSettings = true; },
+            out var flagOpts, out _, out _);
+        var flagRes = flagSvc.Update(new UpdateSettingsRequest { SaveUserSettings = false }, "admin", null);
+        var flagStored = false;
+        if (File.Exists(flagOpts.SettingsFile))
+        {
+            using var flagDoc = JsonDocument.Parse(File.ReadAllText(flagOpts.SettingsFile));
+            flagStored = flagDoc.RootElement.TryGetProperty("Hfs", out var flagHfs)
+                && flagHfs.TryGetProperty("SaveUserSettings", out var flagValue)
+                && flagValue.ValueKind == JsonValueKind.False;
+        }
+        Check("只改保存用户设置开关即落盘",
+            flagRes.Ok && !flagOpts.SaveUserSettings && flagRes.Saved && flagStored,
+            flagRes.Error ?? $"saved={flagRes.Saved}, stored={flagStored}");
+
         // 改根目录 + 既有相对挂载：按新根校验，并把相对路径固化到新根
         var oldRoot = Path.Combine(baseDir, "old-root");
         var newRoot = Path.Combine(baseDir, "new-root");
@@ -1046,4 +1189,58 @@ public sealed class BadCtorPlugin : IHfsPlugin
 
     public void ConfigureServices(IServiceCollection services, HfsPluginContext context) { }
     public void Configure(IApplicationBuilder app, HfsPluginContext context) { }
+}
+
+/// <summary>第一次读取时发信号并等待放行：把「进行中的追加」卡在持有会话锁的时刻。</summary>
+public sealed class GateStream : Stream
+{
+    private readonly MemoryStream _inner;
+    private readonly TaskCompletionSource _entered;
+    private readonly TaskCompletionSource _release;
+    private bool _blocked;
+
+    public GateStream(byte[] data, TaskCompletionSource entered, TaskCompletionSource release)
+    {
+        _inner = new MemoryStream(data);
+        _entered = entered;
+        _release = release;
+    }
+
+    public override bool CanRead => true;
+    public override bool CanSeek => false;
+    public override bool CanWrite => false;
+    public override long Length => _inner.Length;
+    public override long Position
+    {
+        get => _inner.Position;
+        set => throw new NotSupportedException();
+    }
+
+    public override void Flush() { }
+
+    public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+    {
+        if (!_blocked)
+        {
+            _blocked = true;
+            _entered.TrySetResult();
+            await _release.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+        }
+        return await _inner.ReadAsync(buffer, cancellationToken).ConfigureAwait(false);
+    }
+
+    public override int Read(byte[] buffer, int offset, int count)
+    {
+        if (!_blocked)
+        {
+            _blocked = true;
+            _entered.TrySetResult();
+            _release.Task.Wait();
+        }
+        return _inner.Read(buffer, offset, count);
+    }
+
+    public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+    public override void SetLength(long value) => throw new NotSupportedException();
+    public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
 }
