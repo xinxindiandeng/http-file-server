@@ -185,8 +185,8 @@ HFS_Hfs__MaxConcurrentDownloads=16
 # 纯逻辑断言：文件名边界、权限、上传会话、调度器并发与超时、GC 分配预算、口令与令牌
 dotnet run --project tests/HFS.Checks            # 290 条断言，失败即退出码 1
 
-# 功能面断言：进程内起真实 Kestrel，真的走 HTTP；http 模式另含安全/并发/性能审计组
-dotnet run --project tests/HFS.Portability -- http    # 92 条
+# 功能面断言：进程内起真实 Kestrel，真的走 HTTP；http 模式另含安全/多用户/并发/性能审计组
+dotnet run --project tests/HFS.Portability -- http    # 115 条
 dotnet run --project tests/HFS.Portability -- https   # 5 条
 
 # 条件请求与 Range 的端到端自检（PowerShell）
@@ -205,6 +205,11 @@ pwsh -File tools/check-conditional-get.ps1
 令牌篡改与穿越变体、上传 HTML 的附件化、并发上传同偏移 / 并发建目录 / 并发改名 / 8 路同文件下载、
 1000 文件目录的 p50/p95/p99、搜索上限、8 MB 吞吐、304 价格、单次请求的服务端分配量与 Gen2 回收、
 线程池与线程数。指标写进报告但不作判定——不同平台的绝对性能不可比，紧阈值只会制造偶发红。
+
+同一模式里还有一组**多用户**断言（`tests/HFS.Portability/ChecksMultiUser.cs`）：管理员现建两个受限账号，
+各自登录后交叉读、交叉写、并发上传、12 路混合并发下载，再验证"改口令只踢自己"、
+"`write` 不含 `delete`"、"受限账号碰不到管理接口"、审计能追到人，最后把账号表恢复干净。
+单账号用例永远发现不了这类串号问题。
 
 `.github/workflows/build.yml` 在 `windows-latest` / `ubuntu-latest` / `macos-latest`
 三平台上跑同一份矩阵：编译 → 纯逻辑自检 → HTTP 探针 → HTTPS 探针。

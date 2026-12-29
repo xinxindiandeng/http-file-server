@@ -41,6 +41,9 @@ internal static class ChecksAudit
         }
 
         await SecurityBoundaries(client, report, token, share);
+        // 多用户放在并发/性能之前：它会临时改账号表、建两个私有目录，末尾自行恢复，
+        // 放在压测前面可以保证后来的延迟与分配数字不被账号变更的瞬时开销污染
+        await ChecksMultiUser.RunAsync(client, report, token, share);
         await Concurrency(client, report, token, share);
         await Performance(client, report, token, share);
         Resources(report);
@@ -349,26 +352,26 @@ internal static class ChecksAudit
         return login.Status == HttpStatusCode.OK ? Field(login.Text, "token") : null;
     }
 
-    private readonly record struct Result(HttpStatusCode Status, byte[] Body, string? Disposition, string? ETag)
+    internal readonly record struct Result(HttpStatusCode Status, byte[] Body, string? Disposition, string? ETag)
     {
         public string Text => Encoding.UTF8.GetString(Body);
     }
 
-    private static HttpRequestMessage Req(HttpMethod method, string url, string? token = null)
+    internal static HttpRequestMessage Req(HttpMethod method, string url, string? token = null)
     {
         var request = new HttpRequestMessage(method, url);
         if (token != null) request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
         return request;
     }
 
-    private static HttpRequestMessage JsonReq(HttpMethod method, string url, object payload, string? token = null)
+    internal static HttpRequestMessage JsonReq(HttpMethod method, string url, object payload, string? token = null)
     {
         var request = Req(method, url, token);
         request.Content = new StringContent(JsonSerializer.Serialize(payload, Json), Utf8, "application/json");
         return request;
     }
 
-    private static HttpRequestMessage RawReq(HttpMethod method, string url, string token, byte[] body)
+    internal static HttpRequestMessage RawReq(HttpMethod method, string url, string token, byte[] body)
     {
         var request = Req(method, url, token);
         request.Content = new ByteArrayContent(body);
@@ -382,7 +385,7 @@ internal static class ChecksAudit
         return request;
     }
 
-    private static async Task<Result> SendAsync(HttpClient client, HttpRequestMessage request)
+    internal static async Task<Result> SendAsync(HttpClient client, HttpRequestMessage request)
     {
         using (request)
         using (var response = await client.SendAsync(request, HttpCompletionOption.ResponseContentRead))
@@ -395,10 +398,10 @@ internal static class ChecksAudit
         }
     }
 
-    private static async Task<Result> SendJsonAsync(HttpClient client, string token, string url, object payload) =>
+    internal static async Task<Result> SendJsonAsync(HttpClient client, string token, string url, object payload) =>
         await SendAsync(client, JsonReq(HttpMethod.Post, url, payload, token));
 
-    private static string? Field(string json, string property)
+    internal static string? Field(string json, string property)
     {
         try
         {
@@ -448,3 +451,4 @@ internal static class ChecksAudit
     private static string Base64UrlEncode(byte[] value) =>
         Convert.ToBase64String(value).TrimEnd('=').Replace('+', '-').Replace('/', '_');
 }
+
