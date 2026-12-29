@@ -76,6 +76,8 @@ jobs:
       - name: 打包
         # 统一在 ubuntu 上打包：三个平台各自 zip/tar 会写成三份逻辑，容易只改一处
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           version="${GITHUB_REF_NAME#v}"
@@ -96,8 +98,14 @@ jobs:
               tar -czf "assets/HFS-${version}-${project}-${rid}.tar.gz" -C "$dir" .
             fi
           done
-          # 校验和：下载后能一眼确认包没坏，也不用另建发布步骤
-          (cd assets && sha256sum * > SHA256SUMS.txt)
+          # 校验和：下载后能一眼确认包没坏，也不用另建发布步骤。
+          # 补跑（某个平台被取消后只补它）时 assets/ 里只有本次的产物，直接重算会把
+          # 上次已发布的其它平台条目抹掉，所以先取回已发布的 SHA256SUMS.txt 再按文件名合并——
+          # 同名的以本次新算的为准（awk 里后出现的覆盖先出现的）。
+          prev=$(gh release download "$GITHUB_REF_NAME" -p SHA256SUMS.txt -O - 2>/dev/null || true)
+          { printf '%s\n' "$prev"; (cd assets && sha256sum *); } \
+            | awk 'NF == 2 { sum[$2] = $1 } END { for (f in sum) print sum[f] "  " f }' \
+            | sort -k 2 > assets/SHA256SUMS.txt
           ls -lh assets
           echo "PLATFORMS=$(ls assets | sed -E 's/HFS-[^-]+-//; s/\.(zip|tar\.gz)$//' | grep -v SHA256 | sort -u | tr '\n' ' ')" >> "$GITHUB_ENV"
 
@@ -118,10 +126,8 @@ jobs:
           if gh release view "$GITHUB_REF_NAME" --repo "${{ github.repository }}" >/dev/null 2>&1; then
             # 重跑（最常见的原因：某个平台的 runner 没分到机器被取消，补跑成功）时
             # Release 已经存在，`create` 会直接 422。这里改成"覆盖同名资产 + 更新说明"。
-            # ponytail: 只覆盖 HFS-* 包，不碰 SHA256SUMS.txt——补跑往往只补一个平台，
-            # 用本次的子集重算校验和会把其它平台的条目抹掉。同 tag 同提交的产物字节相同，
-            # 已有条目不会失效；真要重算，删掉 Release 重新打 tag 即可。
-            gh release upload "$GITHUB_REF_NAME" assets/HFS-* \
+            # 校验和已在打包步骤与已发布的合并过，所以这里可以整体覆盖。
+            gh release upload "$GITHUB_REF_NAME" assets/* \
               --repo "${{ github.repository }}" --clobber
             gh release edit "$GITHUB_REF_NAME" \
               --repo "${{ github.repository }}" --notes "$notes"
