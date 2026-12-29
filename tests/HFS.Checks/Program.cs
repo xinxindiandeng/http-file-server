@@ -1226,6 +1226,8 @@ Section("PasswordHasher / LoginThrottle / UploadCommit");
     }
 }
 
+failures += Suites.RunAll();
+
 Console.WriteLine();
 Console.WriteLine(failures == 0 ? "全部通过" : $"{failures} 项失败");
 return failures == 0 ? 0 : 1;

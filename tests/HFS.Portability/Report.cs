@@ -27,6 +27,7 @@ internal sealed record ProbeCheck(string Group, string Name, string Expected, st
 internal sealed class ProbeReport
 {
     private readonly List<ProbeCheck> _checks = new();
+    private readonly List<(string Key, string Value)> _metrics = new();
 
     public PlatformFacts? Facts { get; set; }
     public string Mode { get; set; } = "http";
@@ -62,6 +63,16 @@ internal sealed class ProbeReport
 
     /// <summary>只记录一句说明，不参与判定（比如启动告警、证书主题）</summary>
     public void Observe(string note) => Console.WriteLine("  ----  " + note);
+
+    /// <summary>
+    /// 记一条实测指标（延迟分位、GC、线程池、吞吐）。指标只进报告、不参与判定——
+    /// 三平台机器的绝对性能不可比，拿它当阈值只会制造偶发红。
+    /// </summary>
+    public void Metric(string key, string value)
+    {
+        _metrics.Add((key, value));
+        Console.WriteLine($"  ----  {key}：{value}");
+    }
 
     private static string Clip(string value) =>
         value.Length <= 160 ? value : value[..157] + "...";
@@ -104,9 +115,19 @@ internal sealed class ProbeReport
                 "个别项与系统自带的图形/命令行工具不一致（例如 Windows 上的 `CON`），已在对应行注明。");
         }
 
+        if (_metrics.Count > 0)
+        {
+            builder.AppendLine();
+            builder.AppendLine("| 实测指标 | 数值 |");
+            builder.AppendLine("| --- | --- |");
+            foreach (var (key, value) in _metrics)
+                builder.AppendLine($"| {Escape(key)} | {Escape(value)} |");
+            builder.AppendLine();
+            builder.AppendLine("> 指标只作记录、不参与判定：不同平台的绝对性能不可比，紧阈值只会制造偶发红。");
+        }
+
         builder.AppendLine();
-        builder.AppendLine("| 组 | 检查项 | 期望 | 实际 | 结果 |");
-        builder.AppendLine("| --- | --- | --- | --- | --- |");
+        builder.AppendLine("| 组 | 检查项 | 期望 | 实际 | 结果 |");        builder.AppendLine("| --- | --- | --- | --- | --- |");
         foreach (var check in _checks)
         {
             var result = check.Status switch
@@ -149,6 +170,7 @@ internal sealed class ProbeReport
             failed = Failed,
             ok = Ok,
             facts = Facts?.Describe(),
+            metrics = _metrics.ToDictionary(m => m.Key, m => m.Value),
             checks = _checks.Select(c => new
             {
                 group = c.Group,

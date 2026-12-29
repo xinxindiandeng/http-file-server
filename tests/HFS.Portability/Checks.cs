@@ -423,6 +423,9 @@ internal static class Checks
             "200 + 内容一致 + 落盘同名", unicodeOk ? "ok" : "见上");
 
         foreach (var warning in server.Warnings) report.Observe("启动告警：" + warning);
+
+        // 功能面断言之后跑压力/安全/资源审计组：它复用已有素材（big.bin 等），并自带临时文件清理
+        await ChecksAudit.RunAsync(server, report);
     }
 
     /// <summary>HTTPS 模式只跑一条最小链路：TLS 握手、静态页、下载、证书落盘、鉴权仍然生效。</summary>

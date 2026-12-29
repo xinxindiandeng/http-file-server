@@ -65,7 +65,7 @@
 | `src/HFS.Server` | 控制台入口：解析配置、启动宿主、打印摘要、退出码 |
 | `src/HFS.Desktop` | Avalonia 桌面客户端，进程内直接托管同一个宿主 |
 | `src/HFS.Plugins.Abstractions` | 插件契约（只依赖 `IServiceCollection` / `IApplicationBuilder`） |
-| `tests/HFS.Checks` | 零依赖断言程序，194 条断言覆盖文件名、权限、账号目录、监听地址解析、条件请求、上传会话（含取消并发）、下载队列、目录可见性过滤、秒传与内容索引（含并发落盘与失败重试）、插件、虚拟主机、传输取消权限、设置更新（根目录与挂载解析、HTTPS 跳转、保存开关落盘）、证书统一通道、审计尾读、路径规范化、口令哈希、登录锁定容量、上传提交保护等 |
+| `tests/HFS.Checks` | 零依赖断言程序，290 条断言：文件名/权限/账号目录/监听地址解析/条件请求/上传会话（含取消并发）/下载队列/目录可见性/秒传与内容索引/插件/虚拟主机/设置更新/证书/审计尾读/路径规范化/口令哈希/登录锁定，另加边界与恶意输入、调度器并发与超时、GC 分配预算、令牌与口令原语 |
 
 ```
 HFS.slnx
@@ -116,6 +116,14 @@ dotnet publish src/HFS.Desktop -c Release -r win-x64 -o dist/desktop
 都在里面，**不需要再额外拷静态资源**。整个目录复制到目标机器后直接运行 `HFS.Server.exe`
 （或 `HFS.Desktop.exe`）即可；运行期数据默认写到程序目录下的 `data/`，目标目录只读时用
 `HFS_DATA_DIR` 指到可写位置——首次启动日志会打印实际生效的数据目录与共享目录，用它确认。
+
+打 tag 即出正式包：`.github/workflows/release.yml` 在 `v*` 标签上发布 Windows / Linux / macOS 服务端
+与 Windows 桌面端，打成 zip / tar.gz 并发到 GitHub Release（附 `SHA256SUMS.txt`）。
+三平台的功能一致性结果仍以 `build.yml` 的 `ci-reports` 报告为准，release 工作流只负责"能拿走的东西"。
+
+```bash
+git tag v1.0.0 && git push origin v1.0.0
+```
 
 ## 配置
 
@@ -174,12 +182,12 @@ HFS_Hfs__MaxConcurrentDownloads=16
 ## 测试
 
 ```bash
-# 纯逻辑断言：文件名、权限、账号目录、监听地址、条件请求、上传会话恢复、秒传索引
-dotnet run --project tests/HFS.Checks            # 194 条断言，失败即退出码 1
+# 纯逻辑断言：文件名边界、权限、上传会话、调度器并发与超时、GC 分配预算、口令与令牌
+dotnet run --project tests/HFS.Checks            # 290 条断言，失败即退出码 1
 
-# 功能面断言：进程内起真实 Kestrel，真的走 HTTP
-dotnet run --project tests/HFS.Portability -- http
-dotnet run --project tests/HFS.Portability -- https
+# 功能面断言：进程内起真实 Kestrel，真的走 HTTP；http 模式另含安全/并发/性能审计组
+dotnet run --project tests/HFS.Portability -- http    # 92 条
+dotnet run --project tests/HFS.Portability -- https   # 5 条
 
 # 条件请求与 Range 的端到端自检（PowerShell）
 pwsh -File tools/check-conditional-get.ps1
@@ -192,6 +200,11 @@ pwsh -File tools/check-conditional-get.ps1
   重命名 / 移动 / 删除、8 MB 文件哈希、4 路并发下载。
 - **平台相关**（按文件系统实测能力断言，并在报告里标成 `diff`）：大小写敏感、
   文件名非法字符集（`: ` 在 Windows 非法、POSIX 合法）、260 字符长路径上限。
+
+`-- http` 模式在功能断言之后还跑一组**压力与安全审计**（`tests/HFS.Portability/ChecksAudit.cs`）：
+令牌篡改与穿越变体、上传 HTML 的附件化、并发上传同偏移 / 并发建目录 / 并发改名 / 8 路同文件下载、
+1000 文件目录的 p50/p95/p99、搜索上限、8 MB 吞吐、304 价格、单次请求的服务端分配量与 Gen2 回收、
+线程池与线程数。指标写进报告但不作判定——不同平台的绝对性能不可比，紧阈值只会制造偶发红。
 
 `.github/workflows/build.yml` 在 `windows-latest` / `ubuntu-latest` / `macos-latest`
 三平台上跑同一份矩阵：编译 → 纯逻辑自检 → HTTP 探针 → HTTPS 探针。
