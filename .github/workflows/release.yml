@@ -60,6 +60,9 @@ jobs:
   release:
     name: 打包并发布
     needs: publish
+    # macOS runner 常年排队，出现过"排 15 分钟没分到机器就被取消"（steps=0、runner 为空）。
+    # 这里不再让它阻塞出包：有哪个平台的产物就发哪个，缺哪个在 Release 说明里写清楚。
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
 
     steps:
@@ -67,7 +70,6 @@ jobs:
         with:
           path: raw
           pattern: raw-*
-          merge-multiple: false
 
       - name: 打包
         # 统一在 ubuntu 上打包：三个平台各自 zip/tar 会写成三份逻辑，容易只改一处
@@ -76,7 +78,12 @@ jobs:
           set -euo pipefail
           version="${GITHUB_REF_NAME#v}"
           mkdir -p assets
-          for dir in raw/raw-*; do
+          shopt -s nullglob
+          dirs=(raw/raw-*)
+          if (( ${#dirs[@]} == 0 )); then
+            echo "没有任何产物，无法发布"; exit 1
+          fi
+          for dir in "${dirs[@]}"; do
             name="$(basename "$dir")"          # raw-server-win-x64
             name="${name#raw-}"                # server-win-x64
             project="${name%%-*}"
@@ -90,17 +97,24 @@ jobs:
           # 校验和：下载后能一眼确认包没坏，也不用另建发布步骤
           (cd assets && sha256sum * > SHA256SUMS.txt)
           ls -lh assets
+          echo "PLATFORMS=$(ls assets | sed -E 's/HFS-[^-]+-//; s/\.(zip|tar\.gz)$//' | grep -v SHA256 | sort -u | tr '\n' ' ')" >> "$GITHUB_ENV"
 
       - name: 创建 Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          notes=$(cat <<EOF
+          由 \`release\` 工作流构建，均为框架依赖（需 .NET 10 运行时）。
+
+          本次包含：${PLATFORMS:-（无）}
+
+          - 三平台功能一致性结果见 \`ci-reports\` 分支的 summary.md
+          - 附 SHA256SUMS.txt 便于校验
+          - 升级前请备份数据目录（默认 \`<程序目录>/data\`）
+          EOF
+          )
           gh release create "$GITHUB_REF_NAME" assets/* \
             --repo "${{ github.repository }}" \
             --title "HFS $GITHUB_REF_NAME" \
-            --notes "本 tag 由 \`release\` 工作流构建：三平台服务端 + Windows 桌面端，均为框架依赖（需 .NET 10 运行时）。
-
-          - Windows / Linux / macOS 三平台一致性结果见 \`ci-reports\` 分支的 summary.md
-          - 每个包附带 SHA256SUMS.txt 便于校验
-          - 升级前请备份数据目录（默认 \`<程序目录>/data\`）" \
+            --notes "$notes" \
             --verify-tag
