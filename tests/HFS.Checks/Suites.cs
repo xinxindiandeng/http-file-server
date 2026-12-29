@@ -249,7 +249,7 @@ internal static class Suites
         await using var zero = new MemoryStream(new byte[4]);
         await using var unlimited = new ThrottledStream(zero, 0);
         var zeroClock = Stopwatch.StartNew();
-        await unlimited.ReadAsync(new byte[4]);
+        await unlimited.ReadAtLeastAsync(new byte[4], 4);
         zeroClock.Stop();
         Check("限额 0 的包装不引入延迟", zeroClock.ElapsedMilliseconds < 200, zeroClock.ElapsedMilliseconds + " ms");
     }

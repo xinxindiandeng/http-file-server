@@ -117,8 +117,8 @@ dotnet publish src/HFS.Desktop -c Release -r win-x64 -o dist/desktop
 （或 `HFS.Desktop.exe`）即可；运行期数据默认写到程序目录下的 `data/`，目标目录只读时用
 `HFS_DATA_DIR` 指到可写位置——首次启动日志会打印实际生效的数据目录与共享目录，用它确认。
 
-打 tag 即出正式包：`.github/workflows/release.yml` 在 `v*` 标签上发布 Windows / Linux / macOS 服务端
-与 Windows 桌面端，打成 zip / tar.gz 并发到 GitHub Release（附 `SHA256SUMS.txt`）。
+打 tag 即出正式包：`.github/workflows/release.yml` 在 `v*` 标签上发布 Windows / Linux / macOS 的
+服务端与桌面端（6 个包），打成 zip / tar.gz 并发到 GitHub Release（附 `SHA256SUMS.txt`）。
 三平台的功能一致性结果仍以 `build.yml` 的 `ci-reports` 报告为准，release 工作流只负责"能拿走的东西"。
 
 ```bash

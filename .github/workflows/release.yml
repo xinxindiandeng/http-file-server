@@ -24,7 +24,9 @@ jobs:
           - { os: windows-latest, rid: win-x64,    project: server }
           - { os: windows-latest, rid: win-x64,    project: desktop }
           - { os: ubuntu-latest,  rid: linux-x64,  project: server }
+          - { os: ubuntu-latest,  rid: linux-x64,  project: desktop }
           - { os: macos-latest,   rid: osx-arm64,  project: server }
+          - { os: macos-latest,   rid: osx-arm64,  project: desktop }
 
     steps:
       - uses: actions/checkout@v4
