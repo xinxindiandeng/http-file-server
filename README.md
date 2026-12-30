@@ -212,7 +212,9 @@ pwsh -File tools/check-conditional-get.ps1
 单账号用例永远发现不了这类串号问题。
 
 `.github/workflows/build.yml` 在 `windows-latest` / `ubuntu-latest` / `macos-latest`
-三平台上跑同一份矩阵：编译 → 纯逻辑自检 → HTTP 探针 → HTTPS 探针。
+三平台上跑同一份矩阵：编译 → 纯逻辑自检 → HTTP 探针 → HTTPS 探针；Linux 上再加一步
+桌面端无头启动冒烟（xvfb 里跑桌面端，靠 `HFS_DESKTOP_SHOT` 自检钩子把窗口渲成 png，
+没有 png 或报错文件非空即失败——它证明的是"窗口真的画出来了"，而不是"进程没崩"）。
 每个平台的探针报告（markdown 进 job summary，json 作 artifact）都会列出该平台
 实测的文件系统能力与逐条断言结果，所以"是否一致"是可以逐条对照的，而不是一句"应该没问题"。
 

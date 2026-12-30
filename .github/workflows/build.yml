@@ -62,6 +62,38 @@ jobs:
         # 的证书装配路径不同），单独起一个进程跑，避免装配期静态状态互相污染
         run: dotnet run --project tests/HFS.Portability -c Release --no-build -- https
 
+      - name: 桌面端无头启动冒烟（Linux）
+        # HTTP 探针验证不了"窗口到底画没画出来"。桌面端自带一个只靠环境变量触发的
+        # 自检钩子（HFS_DESKTOP_SHOT，见 src/HFS.Desktop/App.axaml.cs）：窗口出现 3 秒后
+        # 用 RenderTargetBitmap 把自己渲成 png 再退出。所以这里要的不是"进程没崩"，
+        # 而是"真的完成了一次光栅化"——X11 平台没起来、GL 不可用、资源加载失败都会没有 png。
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          # Avalonia 11 的 X11 后端要的这几样，托管跑手机镜像里并不全
+          sudo apt-get install -y -qq --no-install-recommends \
+            xvfb libx11-6 libice6 libsm6 libfontconfig1 libxrandr2 libxi6 \
+            libxcursor1 libxinerama1 libgl1 libegl1 libgl1-mesa-dri fonts-dejavu-core
+          export HFS_DESKTOP_SHOT="$PWD/desktop-smoke.png"
+          export HFS_DATA_DIR="$PWD/desktop-smoke-data"
+          # 钩子会自己退出；timeout 只是防止"窗口卡住不渲染"把 job 拖到超时
+          timeout 180 xvfb-run -a --server-args="-screen 0 1400x900x24" \
+            dotnet run --project src/HFS.Desktop -c Release --no-build || true
+          if [ -f desktop-smoke.png.error.txt ]; then
+            echo "桌面端渲染报错："
+            cat desktop-smoke.png.error.txt
+            exit 1
+          fi
+          if [ ! -s desktop-smoke.png ]; then
+            echo "桌面端没有渲染出窗口截图（X11/GL 没起来，或窗口没画出来）"
+            ls -l
+            exit 1
+          fi
+          # 2 KB 以下基本是空白位图，说明画了但内容没出来
+          size=$(stat -c%s desktop-smoke.png)
+          echo "窗口截图 ${size} 字节"
+          test "$size" -gt 2048
+
       - name: 上传探针报告
         if: always()
         uses: actions/upload-artifact@v4
