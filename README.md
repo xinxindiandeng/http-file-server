@@ -218,6 +218,10 @@ pwsh -File tools/check-conditional-get.ps1
 每个平台的探针报告（markdown 进 job summary，json 作 artifact）都会列出该平台
 实测的文件系统能力与逐条断言结果，所以"是否一致"是可以逐条对照的，而不是一句"应该没问题"。
 
+macOS 那一格按**尽力而为**处理：托管跑手经常排队十几分钟仍分不到机器就被取消（`steps=0`、
+`runner` 为空），这是容量问题不是代码问题，所以它失败不会把整条流水线染红；跑成了照样进报告。
+Windows / Linux 是硬性门槛，两个都绿才算过。
+
 ### 查看最新的三平台报告（无需登录）
 
 Actions 的 job 日志与 artifact 下载都要求认证，公开仓库也一样——结果是"CI 绿了"看得到、

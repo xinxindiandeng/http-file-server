@@ -14,12 +14,19 @@ jobs:
     name: ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
+    # macOS 托管跑手经常排队十几分钟还分不到机器就被取消（steps=0、runner 为空），
+    # 属基础设施容量问题而不是代码问题。按"尽力而为"处理：跑成了照样进报告，
+    # 没跑成也不把整条流水线染红——否则三平台里最慢的那个决定了 CI 的可信度。
+    continue-on-error: ${{ matrix.best_effort == true }}
 
     strategy:
       # 不要 fail-fast：一个平台红了，另外两个的结果仍然是判断"是平台差异还是普遍缺陷"的关键信息
       fail-fast: false
       matrix:
         os: [windows-latest, ubuntu-latest, macos-latest]
+        include:
+          - os: macos-latest
+            best_effort: true
 
     env:
       # 探针把 markdown/json 报告写到这里，最后作为 artifact 上传。
@@ -138,6 +145,9 @@ jobs:
             echo
             echo "同一份用例在 Windows / Linux / macOS 上的结果。每节末尾的「平台事实」表"
             echo "是该平台文件系统的实测能力——凡是两项能力不同的地方，对应的断言就会被标成 ⚠️ 预期差异。"
+            echo
+            echo "macOS 是尽力而为：托管跑手排队分不到机器时该节会缺失，不代表代码在 macOS 上有问题，"
+            echo "也不影响整条流水线的结论（上次跑通的结果见提交历史里的报告）。"
             echo
             shopt -s nullglob
             files=(reports/*.md)
