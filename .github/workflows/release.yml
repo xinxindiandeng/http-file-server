@@ -103,9 +103,16 @@ jobs:
           # 上次已发布的其它平台条目抹掉，所以先取回已发布的 SHA256SUMS.txt 再按文件名合并——
           # 同名的以本次新算的为准（awk 里后出现的覆盖先出现的）。
           prev=$(gh release download "$GITHUB_REF_NAME" -p SHA256SUMS.txt -O - 2>/dev/null || true)
-          { printf '%s\n' "$prev"; (cd assets && sha256sum *); } \
-            | awk 'NF == 2 { sum[$2] = $1 } END { for (f in sum) print sum[f] "  " f }' \
-            | sort -k 2 > assets/SHA256SUMS.txt
+          # 不能把 `> assets/SHA256SUMS.txt` 直接当这条管线的输出：重定向在左侧命令执行前
+          # 就会把文件建出来（空文件），`sha256sum *` 于是把刚建出来的自己也算进去，
+          # 校验和里多出一条"空文件的哈希"——用户逐行 `sha256sum -c` 会假失败。
+          # 先写临时文件、排除自身、再原子替换。
+          {
+            printf '%s\n' "$prev"
+            (cd assets && sha256sum *)
+          } | awk 'NF == 2 && $2 != "SHA256SUMS.txt" { sum[$2] = $1 } END { for (f in sum) print sum[f] "  " f }' \
+            | sort -k 2 > sums.tmp
+          mv sums.tmp assets/SHA256SUMS.txt
           ls -lh assets
           echo "PLATFORMS=$(ls assets | sed -E 's/HFS-[^-]+-//; s/\.(zip|tar\.gz)$//' | grep -v SHA256 | sort -u | tr '\n' ' ')" >> "$GITHUB_ENV"
 
