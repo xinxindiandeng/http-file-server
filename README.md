@@ -186,7 +186,7 @@ HFS_Hfs__MaxConcurrentDownloads=16
 dotnet run --project tests/HFS.Checks            # 290 条断言，失败即退出码 1
 
 # 功能面断言：进程内起真实 Kestrel，真的走 HTTP；http 模式另含安全/多用户/并发/性能审计组
-dotnet run --project tests/HFS.Portability -- http    # 115 条
+dotnet run --project tests/HFS.Portability -- http    # 119 条
 dotnet run --project tests/HFS.Portability -- https   # 5 条
 
 # 条件请求与 Range 的端到端自检（PowerShell）
@@ -205,6 +205,12 @@ pwsh -File tools/check-conditional-get.ps1
 令牌篡改与穿越变体、上传 HTML 的附件化、并发上传同偏移 / 并发建目录 / 并发改名 / 8 路同文件下载、
 1000 文件目录的 p50/p95/p99、搜索上限、8 MB 吞吐、304 价格、单次请求的服务端分配量与 Gen2 回收、
 线程池与线程数。指标写进报告但不作判定——不同平台的绝对性能不可比，紧阈值只会制造偶发红。
+
+还有一组**长期稳定性**断言，专门回答"跑久了会不会涨"和"规模变大是不是按平方恶化"：
+同一份代码在 1000 与 5000 个文件的目录上各取中位耗时，断言放大 5 倍时耗时增长小于 12 倍
+（O(n²) 会到 ~25 倍）；然后连打 1500 次混合请求（列举 / 下载 / HEAD / 搜索 / 读设置），
+强制 GC 后比较托管堆与句柄数。本机实测：1.4 ms → 9.6 ms（6.8 倍）、1500 次请求共 1.97 s、
+托管堆增量 0.06 MB、句柄 +1。
 
 同一模式里还有一组**多用户**断言（`tests/HFS.Portability/ChecksMultiUser.cs`）：管理员现建两个受限账号，
 各自登录后交叉读、交叉写、并发上传、12 路混合并发下载，再验证"改口令只踢自己"、

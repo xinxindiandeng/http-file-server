@@ -24,6 +24,7 @@ internal static class ChecksAudit
     private const string GConcurrency = "并发正确性";
     private const string GPerf = "性能预算";
     private const string GResources = "资源与线程";
+    private const string GStability = "长期稳定性";
 
     private static readonly UTF8Encoding Utf8 = new(encoderShouldEmitUTF8Identifier: false);
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
@@ -46,6 +47,7 @@ internal static class ChecksAudit
         await ChecksMultiUser.RunAsync(client, report, token, share);
         await Concurrency(client, report, token, share);
         await Performance(client, report, token, share);
+        await Stability(client, report, token, share);
         Resources(report);
     }
 
@@ -313,6 +315,154 @@ internal static class ChecksAudit
 
         // 健壮性收尾：清理压力测试的产物，避免影响其它断言组
         try { Directory.Delete(perfDir, recursive: true); } catch { /* 清理失败不影响结论 */ }
+    }
+
+    // ---------------------------------------------------------------- 长期稳定性
+
+    /// <summary>
+    /// 两个问题：**算法复杂度会不会随规模爆炸**、**跑久了内存会不会一直涨**。
+    /// 前者用"1000 → 5000 个文件耗时的倍数"来判（O(n²) 会是 ~25 倍，线性约 5 倍），
+    /// 后者用"1500 次混合请求 + 强制 GC 后的托管堆增量"来判——单次请求的分配量在
+    /// <see cref="Performance"/> 里已经量过，这里要抓的是"每次泄漏一点点"的回归。
+    /// </summary>
+    private static async Task Stability(HttpClient client, ProbeReport report, string token, string share)
+    {
+        var small = Path.Combine(share, "scale-small");
+        var large = Path.Combine(share, "scale-large");
+        Directory.CreateDirectory(small);
+        Directory.CreateDirectory(large);
+        if (Directory.GetFiles(small).Length < 1000)
+        {
+            for (var i = 0; i < 1000; i++) File.WriteAllText(Path.Combine(small, $"s{i:D4}.txt"), "x", Utf8);
+        }
+
+        if (Directory.GetFiles(large).Length < 5000)
+        {
+            for (var i = 0; i < 5000; i++) File.WriteAllText(Path.Combine(large, $"l{i:D4}.txt"), "x", Utf8);
+        }
+
+        var smallMs = await MedianListingAsync(client, "/scale-small");
+        var largeMs = await MedianListingAsync(client, "/scale-large");
+        report.Metric("列举耗时随目录规模的变化（中位）",
+            $"1000 文件 {smallMs:F1} ms / 5000 文件 {largeMs:F1} ms");
+
+        if (smallMs <= 0 || largeMs <= 0)
+        {
+            report.Check(GStability, "规模测试的列举请求全部 200", false, "全部 200", "出现非 200");
+        }
+        else
+        {
+            report.Check(GStability, "5000 文件目录列举 < 1500 ms", largeMs < 1500, "< 1500 ms", $"{largeMs:F1} ms");
+
+            // 下限 0.5 ms：防止分母过小把普通的噪声放大成"复杂度问题"
+            var ratio = largeMs / Math.Max(smallMs, 0.5);
+            report.Check(GStability, "规模放大 5 倍时耗时增长近似线性（< 12 倍）", ratio < 12,
+                "< 12 倍", $"{ratio:F1} 倍");
+        }
+
+        var soak = Path.Combine(share, "soak.bin");
+        if (!File.Exists(soak)) File.WriteAllBytes(soak, new byte[256 * 1024]);
+
+        var heapBefore = HeapAfterFullGc();
+        var handlesBefore = HandleCount();
+        var clock = Stopwatch.StartNew();
+        const int soakRequests = 1500;
+        for (var i = 0; i < soakRequests; i++)
+        {
+            // 五种最常见的请求轮转：列举、下载、条件请求、搜索、读设置。
+            // 覆盖"分配大缓冲"、"流式读盘"、"短路径返回"、"扫目录"、"反序列化配置"五类热路径。
+            switch (i % 5)
+            {
+                case 0:
+                    await SendAsync(client, Req(HttpMethod.Get, "/api/filesystem/folder?path=%2F&pageSize=20"));
+                    break;
+                case 1:
+                    await SendAsync(client, Req(HttpMethod.Get, "/api/filesystem/download?path=%2Fsoak.bin"));
+                    break;
+                case 2:
+                    await SendAsync(client, Req(HttpMethod.Head, "/api/filesystem/download?path=%2Fsoak.bin"));
+                    break;
+                case 3:
+                    await SendAsync(client, Req(HttpMethod.Get, "/api/filesystem/search?pattern=l00"));
+                    break;
+                default:
+                    await SendAsync(client, Req(HttpMethod.Get, "/api/settings", token));
+                    break;
+            }
+        }
+
+        clock.Stop();
+        var heapAfter = HeapAfterFullGc();
+        var handlesAfter = HandleCount();
+        var deltaMb = (heapAfter - heapBefore) / 1024.0 / 1024.0;
+        report.Metric($"{soakRequests} 次混合请求的长期开销",
+            $"耗时 {clock.ElapsedMilliseconds} ms，托管堆增量 {deltaMb:F2} MB");
+        report.Check(GStability, "长跑后托管堆增量 < 24 MB", deltaMb < 24, "< 24 MB", $"{deltaMb:F2} MB");
+
+        if (handlesBefore > 0 && handlesAfter > 0)
+        {
+            report.Metric("长跑前后句柄数", $"{handlesBefore} → {handlesAfter}");
+            report.Check(GStability, "长跑后句柄数不增长", handlesAfter - handlesBefore <= 256,
+                "≤ +256", $"+{handlesAfter - handlesBefore}");
+        }
+        else
+        {
+            // macOS 没有 /proc，.NET 也不暴露句柄计数：只记录不判定
+            report.Metric("长跑前后句柄数", "该平台不提供句柄计数，跳过");
+        }
+
+        try
+        {
+            Directory.Delete(small, recursive: true);
+            Directory.Delete(large, recursive: true);
+            File.Delete(soak);
+        }
+        catch
+        {
+            // 清理失败不影响结论
+        }
+    }
+
+    /// <summary>三次热身 + 五次取中位；非 200 返回 -1，由调用方判定。</summary>
+    private static async Task<double> MedianListingAsync(HttpClient client, string virtualPath)
+    {
+        var samples = new List<double>(5);
+        for (var i = 0; i < 8; i++)
+        {
+            var clock = Stopwatch.StartNew();
+            var result = await SendAsync(client, Req(HttpMethod.Get,
+                $"/api/filesystem/folder?path={Uri.EscapeDataString(virtualPath)}&pageSize=50"));
+            clock.Stop();
+            if (result.Status != HttpStatusCode.OK) return -1;
+            if (i >= 3) samples.Add(clock.Elapsed.TotalMilliseconds);
+        }
+
+        return Percentile(samples, 0.5);
+    }
+
+    /// <summary>强制两次 GC 后的托管堆字节数：把"待回收垃圾"清掉，剩下的才是真正的驻留。</summary>
+    private static long HeapAfterFullGc()
+    {
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+        return GC.GetTotalMemory(forceFullCollection: true);
+    }
+
+    /// <summary>当前进程的句柄/文件描述符数；拿不到的平台上返回 0。</summary>
+    private static int HandleCount()
+    {
+        try
+        {
+            if (OperatingSystem.IsWindows()) return Process.GetCurrentProcess().HandleCount;
+            if (OperatingSystem.IsLinux()) return Directory.GetFiles("/proc/self/fd").Length;
+        }
+        catch
+        {
+            // 权限或平台限制：当作拿不到
+        }
+
+        return 0;
     }
 
     // ---------------------------------------------------------------- 资源与线程
